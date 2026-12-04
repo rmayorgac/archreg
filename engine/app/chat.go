@@ -46,16 +46,19 @@ type aiSite struct {
 }
 
 type aiPlan struct {
-	ID             string  `json:"id"`
-	LegallyBinding string  `json:"legallyBinding,omitempty"`
-	PDFOnly        bool    `json:"pdfOnly,omitempty"`
-	Regulations    []aiReg `json:"regulations,omitempty"`
+	ID               string   `json:"id"`
+	Summary          string   `json:"summary,omitempty"`
+	LegallyBinding   string   `json:"legallyBinding,omitempty"`
+	PDFOnly          bool     `json:"pdfOnly,omitempty"`
+	Regulations      []aiReg  `json:"regulations,omitempty"`
+	ContextBuildings []string `json:"contextBuildings,omitempty"`
 }
 
 type aiReg struct {
-	Label string `json:"label,omitempty"`
-	Text  string `json:"text,omitempty"`
-	Plain string `json:"plain,omitempty"`
+	Label  string `json:"label,omitempty"`
+	Text   string `json:"text,omitempty"`
+	Plain  string `json:"plain,omitempty"`
+	Reason string `json:"reason,omitempty"`
 }
 
 type aiBuilding struct {
@@ -81,15 +84,17 @@ type aiResults struct {
 }
 
 type aiIssue struct {
-	RuleID   string   `json:"ruleId"`
-	Group    string   `json:"group"`
-	Status   string   `json:"status"`
-	Title    string   `json:"title"`
-	Count    int      `json:"count,omitempty"`
-	Metric   string   `json:"metric,omitempty"`
-	Message  string   `json:"message"`
-	Elements []string `json:"elements,omitempty"`
-	Source   string   `json:"source,omitempty"`
+	RuleID    string   `json:"ruleId"`
+	Group     string   `json:"group"`
+	Status    string   `json:"status"`
+	Title     string   `json:"title"`
+	Count     int      `json:"count,omitempty"`
+	Metric    string   `json:"metric,omitempty"`
+	Message   string   `json:"message"`
+	Elements  []string `json:"elements,omitempty"`
+	Source    string   `json:"source,omitempty"`
+	SourceURL string   `json:"sourceUrl,omitempty"`
+	LawText   string   `json:"lawText,omitempty"`
 }
 
 func fetchAIStatus(u string) bool {
@@ -132,12 +137,19 @@ type AskPrep struct {
 }
 
 // PrepareAsk records the user's question and either returns an immediate
-// rule-based fallback View (when AI is disabled) or a payload for streaming.
+// verified curated guide / rule-based View or a payload for live AI streaming.
 func (a *App) PrepareAsk(q string) *AskPrep {
 	q = strings.TrimSpace(q)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if q == "" {
+		return &AskPrep{Fallback: true, View: a.view()}
+	}
+	// Pre-verified curated guidance handles "More" buttons, guide chips, and
+	// curated follow-ups deterministically with zero hallucination.
+	if msg, ok := a.curatedGuide(q); ok {
+		a.Chat = append(a.Chat, ChatMsg{From: "user", Text: q})
+		a.Chat = append(a.Chat, msg)
 		return &AskPrep{Fallback: true, View: a.view()}
 	}
 	if !a.aiEnabled {
@@ -254,6 +266,7 @@ func (a *App) buildAIContext() *aiContext {
 	if p := a.plan(); p != nil {
 		ap := &aiPlan{
 			ID:             p.ID,
+			Summary:        p.Summary,
 			LegallyBinding: p.LegallyBinding,
 			PDFOnly:        p.PDFOnly,
 		}
@@ -263,10 +276,14 @@ func (a *App) buildAIContext() *aiContext {
 			}
 			_, plain := rules.Describe(r, a.Lang)
 			ap.Regulations = append(ap.Regulations, aiReg{
-				Label: r.Label,
-				Text:  r.Text,
-				Plain: plain,
+				Label:  r.Label,
+				Text:   r.Text,
+				Plain:  plain,
+				Reason: r.Reason,
 			})
+		}
+		for _, cb := range p.ContextBuildings {
+			ap.ContextBuildings = append(ap.ContextBuildings, fmt.Sprintf("%s (%.0f m, %s)", cb.Name, cb.Height, cb.Role))
 		}
 		ctx.Plan = ap
 	}
@@ -304,11 +321,8 @@ func (a *App) buildAIContext() *aiContext {
 		}
 		for _, sec := range sections {
 			summary[sec.Status] = len(sec.Issues)
-			if sec.Status == rules.Pass {
-				continue
-			}
 			for _, is := range sec.Issues {
-				if len(ar.Issues) >= 50 {
+				if len(ar.Issues) >= 60 {
 					break
 				}
 				msg := ""
@@ -316,15 +330,17 @@ func (a *App) buildAIContext() *aiContext {
 					msg = is.Members[0].Message
 				}
 				ar.Issues = append(ar.Issues, aiIssue{
-					RuleID:   is.R.RuleID,
-					Group:    string(is.R.Group),
-					Status:   string(is.Status),
-					Title:    is.Title,
-					Count:    is.Count,
-					Metric:   is.Metric,
-					Message:  msg,
-					Elements: issueElements(is.results),
-					Source:   strings.TrimSpace(is.R.Source.Title + sect(is.R.Source.Section)),
+					RuleID:    is.R.RuleID,
+					Group:     string(is.R.Group),
+					Status:    string(is.Status),
+					Title:     is.Title,
+					Count:     is.Count,
+					Metric:    is.Metric,
+					Message:   msg,
+					Elements:  issueElements(is.results),
+					Source:    strings.TrimSpace(is.R.Source.Title + sect(is.R.Source.Section)),
+					SourceURL: is.R.Source.URL,
+					LawText:   is.R.Text,
 				})
 			}
 		}

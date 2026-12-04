@@ -36,16 +36,13 @@
           <button type="button" data-review="compare" data-i18n="compareRevisions">Compare revisions</button>
         </div>
       </details>
-      <button type="button" id="chat-toggle" class="chat-toggle" aria-expanded="false" aria-controls="askpane">
-        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-        <span data-i18n="askAI">Ask AI</span>
-      </button>
       <select id="language" aria-label="Language" data-i18n-aria="language">
         <option value="sv" lang="sv" aria-label="Svenska">SV</option>
         <option value="en" lang="en" aria-label="English" selected>EN</option>
       </select>
     </div>
     <input id="file" type="file" accept=".ifc,.3dm" hidden>
+    <span id="site-required-hint" class="site-required-hint" role="tooltip" data-i18n="selectSiteFirst" hidden>Select a site first</span>
   </header>
 
   <main id="layout" class="layout">
@@ -55,7 +52,7 @@
     <section id="model-preview" class="stage" aria-label="Map and 3D view" data-i18n-aria="previewLabel" tabindex="-1">
       <p class="archive-view-label" data-i18n="archivedModel" hidden></p>
       <div class="seg" role="group" aria-label="View">
-        <button type="button" data-view="map" aria-pressed="true" data-i18n="map">Map</button>
+        <button type="button" data-view="map" aria-pressed="true" data-i18n="map">2D map</button>
         <button type="button" data-view="map3d" aria-pressed="false" title="Tilted map with surrounding buildings, the plan's height limits and your model" data-i18n="map3d" data-i18n-title="map3dTitle">3D map</button>
         <button type="button" data-view="3d" aria-pressed="false" title="Look at the model on its own" data-i18n="model" data-i18n-title="modelTitle" hidden>3D model</button>
       </div>
@@ -81,9 +78,17 @@
             <path d="M12 16s3-2.8 3-5a3 3 0 0 0-6 0c0 2.2 3 5 3 5Z"/>
           </svg>
         </button>
+        <button type="button" id="wider-map" class="map-back" hidden>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5m7-7-7 7 7 7"/></svg>
+          <span data-i18n="widerMap">Back to wider view</span>
+        </button>
         <div id="map-legend" class="map-legend" hidden>
-          <span><i class="sw env"></i><span data-i18n="envLegend">Plan height limit</span></span>
-          <span><i class="sw osm"></i><span data-i18n="osmLegend">Existing buildings</span></span>
+          <span class="leg-2d"><i class="sw pm"></i><span data-i18n="pmLegend">No building (prickmark)</span></span>
+          <span class="leg-2d"><i class="sw km"></i><span data-i18n="kmLegend">Outbuildings only (korsmark)</span></span>
+          <span class="leg-3d"><i class="sw env"></i><span data-i18n="envLegend">Plan height limit (3D)</span></span>
+          <span class="leg-3d"><i class="sw ctx"></i><span data-i18n="ctxLegend">Preserved 3D neighbors</span></span>
+          <span class="leg-3d"><i class="sw osm"></i><span data-i18n="osmLegend">Existing buildings</span></span>
           <p id="map-note" class="small" hidden></p>
         </div>
       </div>
@@ -91,19 +96,19 @@
       <div id="loading" class="loading">Loading…</div>
     </section>
 
-    <aside id="askpane" class="askpane" aria-label="AI Assistant" hidden>
+    <aside id="askpane" class="askpane" aria-label="Regulation Guide" hidden>
       <div class="askhead">
-        <h2 data-i18n="aiTitle">AI Assistant</h2>
-        <button type="button" id="chat-fold" class="chat-fold" aria-label="Close AI chat" title="Close AI chat" data-i18n-aria="hideAnswers" data-i18n-title="hideAnswers">
+        <h2 data-i18n="aiTitle">Regulation Guide</h2>
+        <button type="button" id="chat-fold" class="chat-fold" aria-label="Close Regulation Guide" title="Close Regulation Guide" data-i18n-aria="hideAnswers" data-i18n-title="hideAnswers">
           <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M6 6l12 12M18 6L6 18"/></svg>
         </button>
       </div>
       <div id="chatbox" class="chatbox">
-        <p id="chat-empty" class="chat-empty small muted" data-i18n="chatEmpty">Ask about a rule, plan code, or click Ask AI on any issue.</p>
+        <p id="chat-empty" class="chat-empty small muted" data-i18n="chatEmpty">Click More on any regulation or check for plain-language guidance and fix options, or ask a question below.</p>
         <div id="chat" class="chat" aria-live="polite"></div>
       </div>
       <form id="ask" class="ask">
-        <input name="q" placeholder="Ask about a rule or issue…" autocomplete="off" aria-label="Ask a question" data-i18n-placeholder="askPlaceholder" data-i18n-aria="ask">
+        <input name="q" placeholder="Ask a follow-up question…" autocomplete="off" aria-label="Ask a question" data-i18n-placeholder="askPlaceholder" data-i18n-aria="ask">
         <button type="submit" class="round" aria-label="Send" data-i18n-aria="send">
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M22 2L11 13M22 2l-7 20-4-9-9-4z"/></svg>
         </button>

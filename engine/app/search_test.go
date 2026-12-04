@@ -96,7 +96,7 @@ func TestSearch(t *testing.T) {
 	// without a reverse lookup.
 	reverseGeocodeFn = func(lon, lat float64) string { t.Error("unexpected reverse geocode"); return "" }
 	v := a.Search("valhallav", 18.07, 59.34)
-	if v.Map.FlyTo == nil || v.Map.FlyTo[2] != 16 || !strings.Contains(v.Panel, "Valhallavägen, Stockholm") {
+	if !v.Map.SiteSelected || v.Map.FlyTo == nil || v.Map.FlyTo[2] != 16 || !strings.Contains(v.Panel, "Valhallavägen, Stockholm") {
 		t.Fatalf("search: flyTo %v\n%s", v.Map.FlyTo, v.Panel)
 	}
 

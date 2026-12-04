@@ -21,18 +21,22 @@ const UI = {
   en: {
     search: "Address, place or coordinates", searchSite: "Search site", suggestions: "Suggestions", language: "Language",
     upload: "Upload model", uploadRevision: "Upload revision", removeUpload: "Remove upload",
+    selectSiteFirst: "Select a site first",
     confirmRemove: (name) => `Discard “${name}” and its check report? Earlier revisions will stay in history.`,
     removeFailed: "Couldn’t remove the saved upload. Try again.",
     history: "History", reportHistory: "Report history", compareRevisions: "Compare revisions",
-    askAI: "Ask AI", aiTitle: "AI Assistant", hideAnswers: "Close AI chat",
-    chatEmpty: "Ask about a rule, plan code, or click Ask AI on any issue.",
-    askPlaceholder: "Ask about a rule or issue…", ask: "Ask a question", send: "Send",
+    aiTitle: "Regulation Guide", hideAnswers: "Close guide",
+    chatEmpty: "Click More on any regulation or check for plain-language guidance and fix options, or ask a question below.",
+    askPlaceholder: "Ask a follow-up question…", ask: "Ask a question", send: "Send",
     importFormatsIntro: "Supported 3D model formats:",
     formatIfc: "IFC from Revit, ArchiCAD or SketchUp (include rooms/IfcSpace)",
     format3dm: "Rhino 3D model", chooseFile: "Choose .ifc or .3dm file…",
     trySample: "Try sample", cancel: "Cancel", close: "Close",
-    map: "Map", map3d: "3D map", map3dTitle: "Tilted map with surrounding buildings, the plan's height limits and your model",
-    model: "3D model", modelTitle: "Look at the model on its own", envLegend: "Plan height limit", osmLegend: "Existing buildings",
+    map: "2D map", map3d: "3D map", map3dTitle: "Tilted map with surrounding buildings, the plan's height limits and your model",
+    widerMap: "Back to wider view",
+    model: "3D model", modelTitle: "Look at the model on its own",
+    pmLegend: "No building (prickmark)", kmLegend: "Outbuildings only (korsmark)",
+    envLegend: "Plan height limit (3D)", ctxLegend: "Preserved 3D neighbors", osmLegend: "Existing buildings",
     starting: "Starting…", reading: (n) => `Reading ${n}…`, cantRead: (n, e) => `Couldn't read ${n}: ${e}`,
     cantStart: (e) => `Couldn't start the app: ${e}`, initializationFailed: "The workspace could not be initialized.",
     noMatches: (q) => `No matches for “${q}”`,
@@ -45,18 +49,22 @@ const UI = {
   sv: {
     search: "Adress, plats eller koordinater", searchSite: "Sök plats", suggestions: "Förslag", language: "Språk",
     upload: "Ladda upp modell", uploadRevision: "Ladda upp revision", removeUpload: "Ta bort uppladdning",
+    selectSiteFirst: "Välj en plats först",
     confirmRemove: (name) => `Ta bort ”${name}” och dess rapport? Tidigare revisioner finns kvar i historiken.`,
     removeFailed: "Det gick inte att ta bort den sparade uppladdningen. Försök igen.",
     history: "Historik", reportHistory: "Rapporthistorik", compareRevisions: "Jämför revisioner",
-    askAI: "Fråga AI", aiTitle: "AI-assistent", hideAnswers: "Stäng AI-chatt",
-    chatEmpty: "Fråga om en regel, planbeteckning eller klicka Fråga AI på en brist.",
-    askPlaceholder: "Fråga om en regel eller brist…", ask: "Ställ en fråga", send: "Skicka",
+    aiTitle: "Regelguide", hideAnswers: "Stäng guide",
+    chatEmpty: "Klicka Mer på en bestämmelse eller kontroll för förklaring och åtgärdsförslag, eller ställ en fråga nedan.",
+    askPlaceholder: "Ställ en följdfråga…", ask: "Ställ en fråga", send: "Skicka",
     importFormatsIntro: "Filformat som stöds:",
     formatIfc: "IFC från Revit, ArchiCAD eller SketchUp (ta med rum/IfcSpace)",
     format3dm: "Rhino 3D-modell", chooseFile: "Välj .ifc- eller .3dm-fil…",
     trySample: "Prova exempel", cancel: "Avbryt", close: "Stäng",
-    map: "Karta", map3d: "3D-karta", map3dTitle: "Lutad karta med omgivande byggnader, planens höjdgränser och din modell",
-    model: "3D-modell", modelTitle: "Titta på modellen för sig", envLegend: "Planens höjdgräns", osmLegend: "Befintliga byggnader",
+    map: "2D-karta", map3d: "3D-karta", map3dTitle: "Lutad karta med omgivande byggnader, planens höjdgränser och din modell",
+    widerMap: "Tillbaka till översikten",
+    model: "3D-modell", modelTitle: "Titta på modellen för sig",
+    pmLegend: "Ej byggnad (prickmark)", kmLegend: "Komplementbyggnad (korsmark)",
+    envLegend: "Planens höjdgräns (3D)", ctxLegend: "Bevarade 3D-grannar", osmLegend: "Befintliga byggnader",
     starting: "Startar…", reading: (n) => `Läser ${n}…`, cantRead: (n, e) => `Kunde inte läsa ${n}: ${e}`,
     cantStart: (e) => `Appen kunde inte starta: ${e}`, initializationFailed: "Arbetsytan kunde inte startas.",
     noMatches: (q) => `Inga träffar för ”${q}”`,
@@ -193,6 +201,8 @@ map.on("load", () => {
   map.addSource("plans", { type: "geojson", data: empty });
   map.addSource("plan-labels", { type: "geojson", data: empty });
   map.addSource("regs", { type: "geojson", data: empty });
+  map.addSource("regs-labels", { type: "geojson", data: empty });
+  map.addSource("context-buildings", { type: "geojson", data: empty });
   map.addSource("footprint", { type: "geojson", data: empty });
   map.addSource("envelope", { type: "geojson", data: empty });
   // Existing buildings with OpenStreetMap heights, for the 3D map. Below
@@ -200,14 +210,14 @@ map.on("load", () => {
   const firstLabel = map.getStyle().layers.find((l) => l.type === "symbol")?.id;
   map.addLayer({ id: "buildings-3d", type: "fill-extrusion", source: "openmaptiles", "source-layer": "building", minzoom: 13,
     filter: ["!=", ["get", "hide_3d"], true], layout: { visibility: "none" },
-    // Buildings under the placed model are flattened (feature-state
-    // "replaced"): the design replaces them, and they would hide it.
+    // Buildings under the placed model (or replaced by curated preserved
+    // 3D neighbors) are flattened so they don't Z-fight or hide the design.
     paint: { "fill-extrusion-color": "#d8d4cf",
              "fill-extrusion-height": ["case", ["boolean", ["feature-state", "replaced"], false], 0, ["coalesce", ["get", "render_height"], 6]],
              "fill-extrusion-base": ["case", ["boolean", ["feature-state", "replaced"], false], 0, ["coalesce", ["get", "render_min_height"], 0]],
-             "fill-extrusion-opacity": 0.8 } }, firstLabel);
+             "fill-extrusion-opacity": 0.72 } }, firstLabel);
   map.addLayer({ id: "plans-fill", type: "fill", source: "plans",
-    paint: { "fill-color": "#d9a77a", "fill-opacity": ["case", ["get", "selected"], 0.35, 0.08] } });
+    paint: { "fill-color": "#d9a77a", "fill-opacity": ["case", ["get", "selected"], 0.24, 0.08] } });
   map.addLayer({ id: "plans-line", type: "line", source: "plans",
     paint: { "line-color": "#1d1b20", "line-width": ["case", ["get", "selected"], 2.5, 1.2],
              "line-dasharray": ["case", ["get", "pdfOnly"], ["literal", [2, 2]], ["literal", [1, 0]]] } });
@@ -217,16 +227,30 @@ map.on("load", () => {
               "text-line-height": 1.15, "text-max-width": 14, "text-allow-overlap": false },
     paint: { "text-color": "#1d1b20", "text-halo-color": "#ffffff", "text-halo-width": 1.6 } });
   map.addLayer({ id: "regs-fill", type: "fill", source: "regs",
-    paint: { "fill-color": ["match", ["get", "kind"], "prickmark", "#c62828", "korsmark", "#ef8f00", "#5c6bc0"], "fill-opacity": 0.22 } });
+    paint: { "fill-color": ["match", ["get", "kind"], "prickmark", "#c62828", "korsmark", "#ef8f00", "#5c6bc0"],
+             "fill-opacity": ["match", ["get", "kind"], "prickmark", 0.24, "korsmark", 0.24, 0.08] } });
   map.addLayer({ id: "regs-line", type: "line", source: "regs",
-    paint: { "line-color": ["match", ["get", "kind"], "prickmark", "#c62828", "korsmark", "#ef8f00", "#5c6bc0"], "line-width": 1.5, "line-dasharray": [2, 1] } });
+    paint: { "line-color": ["match", ["get", "kind"], "prickmark", "#c62828", "korsmark", "#ef8f00", "#5c6bc0"],
+             "line-width": ["match", ["get", "kind"], "prickmark", 1.8, "korsmark", 1.8, 1.2], "line-dasharray": [2, 1.5] } });
+  map.addLayer({ id: "context-buildings-fill", type: "fill", source: "context-buildings",
+    paint: { "fill-color": "#8c867f", "fill-opacity": 0.32 } });
+  map.addLayer({ id: "context-buildings-outline", type: "line", source: "context-buildings",
+    paint: { "line-color": "#55504a", "line-width": 1.5 } });
+  map.addLayer({ id: "regs-label", type: "symbol", source: "regs-labels", minzoom: 15.2,
+    layout: { "text-field": ["get", "label"], "text-font": ["Noto Sans Bold"], "text-size": 10.5,
+              "text-line-height": 1.15, "text-max-width": 13, "text-allow-overlap": false },
+    paint: { "text-color": ["match", ["get", "kind"], "prickmark", "#8e1c1c", "korsmark", "#945200", "#2f3b82"],
+             "text-halo-color": "#ffffff", "text-halo-width": 1.6 } });
   // Green: placement checks pass; red: on prickmark/korsmark/outside the
-  // plan/too close to the boundary; orange: can't tell.
+  // plan/too close to the boundary/3D conflict; orange: needs review.
   const stateColor = ["match", ["get", "state"], "conflict", "#c62828", "ok", "#2e7d32", "#f57c00"];
   map.addLayer({ id: "footprint-fill", type: "fill", source: "footprint",
     paint: { "fill-color": stateColor, "fill-opacity": ["case", ["get", "highlight"], 0.75, 0.5] } });
   map.addLayer({ id: "footprint-line", type: "line", source: "footprint",
     paint: { "line-color": stateColor, "line-width": ["case", ["get", "highlight"], 3.5, 2] } });
+  // Preserved 3D neighboring buildings on curated sites (never flattened).
+  map.addLayer({ id: "context-buildings-3d", type: "fill-extrusion", source: "context-buildings", layout: { visibility: "none" },
+    paint: { "fill-extrusion-color": "#9e978f", "fill-extrusion-height": ["get", "height"], "fill-extrusion-opacity": 0.92 } });
   map.addLayer({ id: "envelope", type: "fill-extrusion", source: "envelope", layout: { visibility: "none" },
     paint: { "fill-extrusion-color": "#5c6bc0", "fill-extrusion-height": ["get", "height"], "fill-extrusion-opacity": 0.22 } });
   // The model goes below the see-through envelope: fill-extrusions write
@@ -235,13 +259,14 @@ map.on("load", () => {
   map.on("sourcedata", (e) => { if (e.sourceId === "openmaptiles" && e.isSourceLoaded) hideReplacedSoon(); });
   map.on("mouseenter", "footprint-fill", () => (map.getCanvas().style.cursor = "move"));
   map.on("mouseleave", "footprint-fill", () => (map.getCanvas().style.cursor = ""));
+  bindMapTooltips();
 });
 
 // ------------------------------------------------------ model on the map ----
 // The loaded model drawn into the map with three.js, sharing the map's
 // WebGL context. Go sends where it stands (v.map.place); the matrix maps
 // raw loader positions straight to MapLibre's Mercator space.
-const onMap = { group: null, matrix: null, visible: false };
+const onMap = { group: null, meshes: new Map(), matrix: null, visible: false };
 const modelLayer = {
   id: "model-3d", type: "custom", renderingMode: "3d",
   onAdd(m, gl) {
@@ -363,25 +388,112 @@ handle.on("dragend", async () => {
   await placementUpdates;
   positionRotationHandle();
 });
-// Flatten existing OSM buildings that overlap the placed footprint.
+// Flatten generic OSM buildings overlapping the placed model or curated
+// preserved 3D neighbors (so preserved buildings don't Z-fight with OSM).
 let replaced = new Set(), replaceTimer;
+let lastContextBuildings = null;
+let lastRegs = null;
 function hideReplacedSoon() { clearTimeout(replaceTimer); replaceTimer = setTimeout(hideReplaced, 150); }
 function hideReplaced() {
   if (!map.getSource("openmaptiles")) return;
-  const ring = lastFootprint?.features?.[0]?.geometry?.coordinates?.[0];
+  const rings = [];
+  const fpRing = lastFootprint?.features?.[0]?.geometry?.coordinates?.[0];
+  if (fpRing && onMap.visible) rings.push(fpRing);
+  if (onMap.visible && lastContextBuildings?.features?.length) {
+    for (const cf of lastContextBuildings.features) {
+      const g = cf.geometry;
+      if (g?.type === "Polygon" && g.coordinates?.[0]) rings.push(g.coordinates[0]);
+      else if (g?.type === "MultiPolygon") for (const p of g.coordinates ?? []) if (p[0]) rings.push(p[0]);
+    }
+  }
   const now = new Set();
-  if (ring && onMap.visible) {
+  if (rings.length) {
     for (const f of map.querySourceFeatures("openmaptiles", { sourceLayer: "building" })) {
       if (f.id == null || now.has(f.id)) continue;
       const g = f.geometry;
       const polys = g.type === "Polygon" ? [g.coordinates] : g.type === "MultiPolygon" ? g.coordinates : [];
-      if (polys.some((p) => overlaps(p[0], ring))) now.add(f.id);
+      if (polys.some((p) => rings.some((r) => overlaps(p[0], r)))) now.add(f.id);
     }
   }
   const key = (id) => ({ source: "openmaptiles", sourceLayer: "building", id });
   for (const id of replaced) if (!now.has(id)) map.setFeatureState(key(id), { replaced: false });
   for (const id of now) map.setFeatureState(key(id), { replaced: true });
   replaced = now;
+}
+
+const mapTooltip = new maplibregl.Popup({ closeButton: false, closeOnClick: false, className: "map-tooltip", offset: 10 });
+function buildTooltipContent(title, subtitle, body) {
+  const wrap = document.createElement("div");
+  const strong = document.createElement("strong");
+  strong.textContent = title;
+  wrap.append(strong);
+  if (subtitle) {
+    const sub = document.createElement("div");
+    sub.className = "tt-sub";
+    sub.textContent = subtitle;
+    wrap.append(sub);
+  }
+  if (body) {
+    const p = document.createElement("div");
+    p.className = "tt-body";
+    p.textContent = body;
+    wrap.append(p);
+  }
+  return wrap;
+}
+function bindMapTooltips() {
+  const showHover = (e) => {
+    if (dragging.on || rot.dragging) { mapTooltip.remove(); return; }
+    if (map.queryRenderedFeatures(e.point, { layers: ["footprint-fill"] }).length) { mapTooltip.remove(); return; }
+    const ctxHits = map.queryRenderedFeatures(e.point, { layers: ["context-buildings-3d", "context-buildings-fill"].filter((id) => map.getLayer(id)) });
+    if (ctxHits.length) {
+      const p = ctxHits[0].properties || {};
+      const h = p.height ? `${Math.round(Number(p.height))} m` : "";
+      mapTooltip.setLngLat(e.lngLat).setDOMContent(buildTooltipContent(p.name || "Preserved building", h, p.role || "")).addTo(map);
+      return;
+    }
+    const regHits = map.queryRenderedFeatures(e.point, { layers: ["regs-fill"] });
+    if (regHits.length) {
+      // Prefer prickmark/korsmark over broader height sub-zones when stacked.
+      regHits.sort((a, b) => {
+        const rank = (k) => (k === "prickmark" ? 0 : k === "korsmark" ? 1 : 2);
+        return rank(a.properties?.kind) - rank(b.properties?.kind);
+      });
+      const p = regHits[0].properties || {};
+      const heading = p.zoneLabel || p.label || p.kind || "";
+      const sub = p.plain || "";
+      const body = p.reason || p.text || "";
+      mapTooltip.setLngLat(e.lngLat).setDOMContent(buildTooltipContent(heading, sub, body)).addTo(map);
+      return;
+    }
+    mapTooltip.remove();
+  };
+  map.on("mousemove", showHover);
+  map.on("mouseout", () => mapTooltip.remove());
+}
+
+function regLabelFeatures(regsFC) {
+  const features = [];
+  for (const f of regsFC?.features ?? []) {
+    const p = f.properties || {};
+    const label = p.zoneLabel || (p.kind === "prickmark" ? "Prickmark" : p.kind === "korsmark" ? "Korsmark" : "");
+    const c = featureCentroid(f);
+    if (!c || !label) continue;
+    features.push({ type: "Feature", geometry: { type: "Point", coordinates: c }, properties: { label, kind: p.kind || "" } });
+  }
+  return { type: "FeatureCollection", features };
+}
+
+function updateMapLegend() {
+  const legend = $("#map-legend");
+  if (!legend) return;
+  const tilted = currentView === "map3d";
+  const hasZones = (lastRegs?.features ?? []).some((f) => f.properties?.kind === "prickmark" || f.properties?.kind === "korsmark");
+  const hasCtx = (lastContextBuildings?.features ?? []).length > 0;
+  legend.classList.toggle("is-3d", tilted);
+  legend.classList.toggle("has-zones", hasZones);
+  legend.classList.toggle("has-ctx", hasCtx);
+  legend.hidden = currentView === "3d" || (!tilted && !hasZones);
 }
 function inRing([x, y], ring) {
   let inside = false;
@@ -548,6 +660,96 @@ function selectedCenter() {
   if (sel) return featureCentroid(sel);
   return null;
 }
+
+const widerMapButton = $("#wider-map");
+let widerMapView = null;
+let widerMapTimer;
+let manualZoomView = null;
+let lastSettledZoom = map.getZoom();
+const siteZoomRange = { min: 16, max: 18.5, fallback: 18 };
+
+function siteDetailZoom(site) {
+  const boundary = site.plans?.features?.find((f) => f.properties?.selected)?.geometry;
+  const planRing = boundary?.type === "Polygon" ? boundary.coordinates[0]
+    : boundary?.type === "MultiPolygon" ? boundary.coordinates.find(([ring]) => inRing(site.pin, ring))?.[0]
+    : null;
+  const footprint = site.footprint?.features?.[0]?.geometry?.coordinates?.[0];
+  const [lon, lat] = site.pin;
+  let dx = 0, dy = 0;
+  // Keep the pin in the middle while fitting the footprint and its local plan.
+  for (const ring of [planRing, footprint]) {
+    for (const [x, y] of ring ?? []) {
+      dx = Math.max(dx, Math.abs(x - lon));
+      dy = Math.max(dy, Math.abs(y - lat));
+    }
+  }
+  if (!dx || !dy) return siteZoomRange.fallback;
+  const { clientWidth, clientHeight } = map.getContainer();
+  const fit = map.cameraForBounds([[lon - dx, lat - dy], [lon + dx, lat + dy]], {
+    bearing: map.getBearing(),
+    padding: Math.floor(Math.min(clientWidth, clientHeight) * 0.18),
+    maxZoom: siteZoomRange.max,
+  });
+  return Math.max(siteZoomRange.min, fit?.zoom ?? siteZoomRange.fallback);
+}
+
+function focusSite(site) {
+  if (currentView === "3d") return;
+  const currentZoom = map.getZoom();
+  const searchZoom = site.flyTo?.[2];
+  // Searches for whole districts and cities keep their overview scale.
+  const zoom = searchZoom && searchZoom < siteZoomRange.min
+    ? searchZoom
+    : Math.max(currentZoom, siteDetailZoom(site));
+  const zoomChange = zoom - currentZoom;
+  if (!searchZoom && zoomChange < 0.05) return;
+
+  if (zoomChange >= 0.05) {
+    widerMapView = {
+      center: map.getCenter(), zoom: currentZoom,
+      pitch: map.getPitch(), bearing: map.getBearing(), view: currentView,
+      dismissZoom: Math.max(currentZoom, zoom - 1.5),
+    };
+    widerMapButton.hidden = false;
+    clearTimeout(widerMapTimer);
+    widerMapTimer = setTimeout(dismissWiderMapView, 5000);
+  }
+  const duration = 750 + Math.min(Math.abs(zoomChange), 10) * 50;
+  map.flyTo({ center: site.pin, zoom, duration });
+}
+
+function dismissWiderMapView() {
+  clearTimeout(widerMapTimer);
+  widerMapView = null;
+  if (document.activeElement === widerMapButton) map.getCanvas().focus({ preventScroll: true });
+  widerMapButton.hidden = true;
+}
+
+map.on("zoomstart", (event) => {
+  // MapLibre can omit the input event when it animates a single wheel tick.
+  const manual = event.originalEvent || map.scrollZoom.isZooming();
+  manualZoomView = manual ? widerMapView : null;
+});
+
+map.on("zoomend", () => {
+  const view = manualZoomView;
+  manualZoomView = null;
+  const zoom = map.getZoom();
+  const zoomedOut = zoom < lastSettledZoom;
+  lastSettledZoom = zoom;
+  if (zoomedOut && view && view === widerMapView && zoom <= view.dismissZoom + 0.01) {
+    dismissWiderMapView();
+  }
+});
+
+widerMapButton.addEventListener("click", () => {
+  if (!widerMapView) return;
+  const { center, zoom, pitch, bearing, view } = widerMapView;
+  dismissWiderMapView();
+  const camera = currentView === view ? { center, zoom, pitch, bearing } : { center, zoom };
+  map.flyTo({ ...camera, duration: 650 });
+});
+
 function formatPlanLabel(props) {
   const id = props?.id || "";
   let name = (props?.name || "").replace(/^Exempelplan\s+/i, "").replace(/\s*\([^)]*fiktiv[^)]*\)\s*/gi, "").trim();
@@ -572,6 +774,62 @@ let archivedView = null;
 let currentHighlight = [];
 let modelBusy = true;
 
+const siteHint = $("#site-required-hint");
+let siteHintButton = null;
+let siteHintTimer;
+
+function hideSiteHint() {
+  clearTimeout(siteHintTimer);
+  siteHintButton = null;
+  siteHint.hidden = true;
+}
+
+function showSiteHint(button) {
+  hideSiteHint();
+  siteHintButton = button;
+  siteHint.hidden = false;
+  const bounds = button.getBoundingClientRect();
+  const width = siteHint.offsetWidth;
+  siteHint.style.left = `${Math.max(8, Math.min(bounds.left, document.documentElement.clientWidth - width - 8))}px`;
+  siteHint.style.top = `${bounds.bottom + 5}px`;
+  siteHintTimer = setTimeout(hideSiteHint, 1800);
+}
+
+function syncSiteActions() {
+  for (const [button, blocked] of [[$(".checks-nav"), !lastPin], [$("#upload-model"), !!lastGeometry && !lastPin]]) {
+    if (!button) continue;
+    button.classList.toggle("site-blocked", blocked);
+    if (blocked) {
+      button.setAttribute("aria-disabled", "true");
+      button.setAttribute("aria-describedby", siteHint.id);
+    } else {
+      button.removeAttribute("aria-disabled");
+      button.removeAttribute("aria-describedby");
+    }
+  }
+  if (siteHintButton && (!siteHintButton.isConnected || !siteHintButton.matches(".site-blocked:not([hidden])"))) hideSiteHint();
+}
+
+const toolbar = $(".top");
+toolbar.addEventListener("pointerover", (event) => {
+  const button = event.target.closest("button.site-blocked");
+  if (button && !button.contains(event.relatedTarget)) showSiteHint(button);
+});
+toolbar.addEventListener("pointerout", (event) => {
+  if (siteHintButton?.contains(event.target) && !siteHintButton.contains(event.relatedTarget)) hideSiteHint();
+});
+toolbar.addEventListener("focusin", (event) => {
+  if (event.target.matches("button.site-blocked")) showSiteHint(event.target);
+});
+toolbar.addEventListener("focusout", (event) => {
+  if (event.target === siteHintButton) hideSiteHint();
+});
+toolbar.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && siteHintButton) hideSiteHint();
+});
+window.addEventListener("scroll", hideSiteHint);
+window.addEventListener("resize", hideSiteHint);
+
 function syncModelTools() {
   const upload = $("#upload-model");
   upload.dataset.i18n = lastGeometry ? "uploadRevision" : "upload";
@@ -584,6 +842,7 @@ function syncModelTools() {
   handleEl.setAttribute("aria-disabled", String(modelBusy));
   $("#reset-placement").disabled = modelBusy;
   $('.seg [data-view="3d"]').hidden = !lastGeometry;
+  syncSiteActions();
 }
 
 function setModelBusy(busy) {
@@ -618,6 +877,11 @@ function resizeViewer() {
 function buildMeshes(geometry = lastGeometry, placeOnMap = true) {
   initViewer();
   onMap.group?.removeFromParent();
+  for (const mesh of onMap.meshes.values()) {
+    mesh.material.dispose();
+    mesh.userData.base.dispose();
+  }
+  onMap.meshes.clear();
   onMap.group = null;
   if (viewer.group) {
     viewer.scene.remove(viewer.group);
@@ -631,6 +895,7 @@ function buildMeshes(geometry = lastGeometry, placeOnMap = true) {
   viewer.group = new THREE.Group();
   if (!geometry) { map.triggerRepaint(); return; }
   const { raw, positions } = geometry;
+  const mapGroup = placeOnMap ? new THREE.Group() : null;
   for (const el of raw.elements) {
     if (!el.len || el.kind === "storey" || el.kind === "site") continue;
     const g = new THREE.BufferGeometry();
@@ -646,12 +911,24 @@ function buildMeshes(geometry = lastGeometry, placeOnMap = true) {
     if (raw.source === "3dm") m.scale.setScalar(1); // viewer doesn't need metres
     viewer.group.add(m);
     viewer.meshes.set(el.id, m);
+    if (mapGroup) {
+      // Independent material instance so 3D map and standalone 3D viewer never
+      // accidentally leak highlight/transparency state across tabs.
+      const mapMat = mat.clone();
+      const mm = new THREE.Mesh(g, mapMat);
+      mm.userData = { kind: el.kind, base: mapMat.clone() };
+      mapGroup.add(mm);
+      onMap.meshes.set(el.id, mm);
+    }
   }
   viewer.scene.add(viewer.group);
-  // Same geometry and materials (so highlights show on the map too).
-  if (placeOnMap) onMap.group = viewer.group.clone();
+  if (mapGroup) onMap.group = mapGroup;
+  viewerFocusedOnIssue = false;
   map.triggerRepaint();
 }
+
+let viewerFocusedOnIssue = false;
+let currentTab = "site";
 
 function fitViewer() {
   if (!viewer.group) return;
@@ -663,14 +940,35 @@ function fitViewer() {
   viewer.camera.near = s / 1000; viewer.camera.far = s * 20; viewer.camera.updateProjectionMatrix();
 }
 
-function highlight(ids) {
-  const on = new Set(ids.filter(id => viewer.meshes.has(id)));
-  for (const [id, m] of viewer.meshes) {
+function paintMeshMap(meshMap, on) {
+  for (const [id, m] of meshMap) {
     const base = m.userData.base;
-    m.material.color.copy(on.has(id) ? new THREE.Color(0xd32f2f) : base.color);
-    m.material.opacity = on.size === 0 ? base.opacity : on.has(id) ? 0.95 : Math.min(base.opacity, 0.12);
-    m.material.depthWrite = on.size === 0 ? base.depthWrite : on.has(id);
+    if (on.size === 0) {
+      m.material.color.copy(base.color);
+      m.material.opacity = base.opacity;
+      m.material.depthWrite = base.depthWrite;
+    } else if (on.has(id)) {
+      m.material.color.setHex(0xd32f2f);
+      m.material.opacity = 0.96;
+      m.material.depthWrite = true;
+    } else {
+      m.material.color.copy(base.color);
+      m.material.opacity = Math.min(base.opacity, 0.14);
+      m.material.depthWrite = false;
+    }
   }
+}
+
+function highlight(ids) {
+  // Keep x-ray transparency + red highlight strictly on the Regulation checks
+  // tab (or archived revision review); Site and Model tabs always show the
+  // clean original solid render.
+  const allowHighlight = currentTab === "results" || archivedView !== null;
+  const activeIds = allowHighlight ? (ids || []) : [];
+  const on = new Set(activeIds.filter((id) => viewer.meshes.has(id)));
+  paintMeshMap(viewer.meshes, on);
+  paintMeshMap(onMap.meshes, on);
+  map.triggerRepaint();
   if (on.size) {
     const box = new THREE.Box3();
     for (const id of on) { const m = viewer.meshes.get(id); if (m) box.expandByObject(m); }
@@ -678,7 +976,11 @@ function highlight(ids) {
       const c = box.getCenter(new THREE.Vector3()), s = Math.max(box.getSize(new THREE.Vector3()).length(), 3);
       viewer.controls.target.copy(c);
       viewer.camera.position.set(c.x + s * 1.5, c.y - s * 2.5, c.z + s * 1.2);
+      viewerFocusedOnIssue = true;
     }
+  } else if (viewerFocusedOnIssue) {
+    viewerFocusedOnIssue = false;
+    fitViewer();
   }
 }
 
@@ -695,12 +997,13 @@ function show(view) {
   if (wasModel !== model) showPlacementStatus();
   if (model) setMapSearch(false);
   for (const b of document.querySelectorAll(".seg button")) b.setAttribute("aria-pressed", String(b.dataset.view === view));
-  if (model) { initViewer(); resizeViewer(); $("#map-legend").hidden = true; return; }
+  if (model) { initViewer(); resizeViewer(); updateMapLegend(); if (viewer.renderer) highlight(currentHighlight); return; }
   map.resize();
   onMap.visible = tilted;
-  for (const id of ["buildings-3d", "envelope"]) if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", tilted ? "visible" : "none");
-  $("#map-legend").hidden = !tilted;
+  for (const id of ["buildings-3d", "context-buildings-3d", "envelope"]) if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", tilted ? "visible" : "none");
+  updateMapLegend();
   hideReplacedSoon();
+  if (viewer.renderer) highlight(currentHighlight);
   if (tilted) {
     const center = selectedCenter();
     const opts = { zoom: Math.max(map.getZoom(), 16.5), duration: 900 };
@@ -723,7 +1026,6 @@ const history = createRevisionHistory({
     archivedView ??= currentView;
     syncModelTools();
     setChatOpen(false);
-    $("#chat-toggle").disabled = true;
     $(".stage .seg").hidden = true;
     $(".archive-view-label").hidden = false;
     buildMeshes(geometry, false);
@@ -734,7 +1036,6 @@ const history = createRevisionHistory({
     const view = archivedView;
     archivedView = null;
     syncModelTools();
-    $("#chat-toggle").disabled = false;
     $(".stage .seg").hidden = false;
     $(".archive-view-label").hidden = true;
     buildMeshes();
@@ -753,6 +1054,7 @@ let renderedLanguage = "";
 const userDetailsState = new Map();
 const keptDetails = new Map(); // site and results groups the user opened or closed
 async function apply(v) {
+  lastPin = v.map.pin || null;
   const refreshReview = renderedLanguage !== v.lang || !!v.reportSequence;
   renderedLanguage = v.lang;
   if (v.reportSequence > lastReportSequence) {
@@ -765,8 +1067,9 @@ async function apply(v) {
     const navigation = $("#workspace-nav");
     const focused = navigation.contains(document.activeElement) ? document.activeElement.dataset.value : null;
     navigation.innerHTML = v.navigation;
+    syncSiteActions();
     if (focused) navigation.querySelector(`[data-value="${focused}"]`)?.focus({ preventScroll: true });
-  }
+  } else syncSiteActions();
   // Keep the pane's scroll position and explicit <details> toggles across re-renders of the same tab.
   const panelChanged = lastPanel !== v.panel;
   if (panelChanged) {
@@ -799,6 +1102,7 @@ async function apply(v) {
   updatePlacementStatus(v.map.placementStatus);
   if (panelChanged || refreshReview) history.render(refreshReview);
   lastTab = v.tab;
+  currentTab = v.tab;
   const chat = $("#chat"); chat.innerHTML = v.chat;
   $("#chat-empty").hidden = chat.children.length > 0;
   chat.scrollTop = chat.scrollHeight;
@@ -816,6 +1120,8 @@ async function apply(v) {
       if (v.model.fit) fitViewer();
       if (viewer.renderer) highlight(currentHighlight);
     }
+  } else if (!archivedView && viewer.renderer) {
+    highlight([]);
   }
   // Go asks for "map" when a plan result is picked; a tilted map is a map too.
   if (!archivedView && v.focus && !(v.focus === "map" && currentView === "map3d")) show(v.focus);
@@ -824,29 +1130,38 @@ async function apply(v) {
   map.getSource("plans").setData(v.map.plans);
   map.getSource("plan-labels").setData(planLabelFeatures(v.map.plans));
   map.getSource("regs").setData(v.map.regs);
+  map.getSource("regs-labels").setData(regLabelFeatures(v.map.regs));
+  map.getSource("context-buildings").setData(v.map.contextBuildings || empty);
   map.getSource("footprint").setData(v.map.footprint);
   map.getSource("envelope").setData(v.map.envelope);
   const note = $("#map-note"); note.textContent = v.map.envelopeNote || ""; note.hidden = !v.map.envelopeNote;
   lastFootprint = v.map.footprint;
-  lastPin = v.map.pin || null;
   lastPlans = v.map.plans || null;
+  lastRegs = v.map.regs || null;
+  lastContextBuildings = v.map.contextBuildings || null;
+  updateMapLegend();
   applyPlace(v.map.place || null);
   if (v.map.pin) pin.setLngLat(v.map.pin).addTo(map); else pin.remove();
-  if (v.map.flyTo) map.flyTo({ center: [v.map.flyTo[0], v.map.flyTo[1]], zoom: v.map.flyTo[2] });
+  if (v.map.siteSelected) focusSite(v.map);
+  else if (v.map.flyTo) map.flyTo({ center: [v.map.flyTo[0], v.map.flyTo[1]], zoom: v.map.flyTo[2] });
 
 }
 
 // ------------------------------------------------------- panel events ----
 function openImportDialog() {
   if (modelBusy || archivedView !== null) return;
+  const upload = $("#upload-model");
+  if (upload.classList.contains("site-blocked")) return showSiteHint(upload);
   const heading = $("#import-dialog-title");
   heading.dataset.i18n = lastGeometry ? "uploadRevision" : "upload";
   heading.textContent = L(heading.dataset.i18n);
   $("#import-dialog").showModal();
 }
 $("#workspace-nav").addEventListener("click", (e) => {
-  const tab = e.target.closest('[data-action="tab"]')?.dataset.value;
+  const button = e.target.closest('[data-action="tab"]');
+  const tab = button?.dataset.value;
   if (!tab) return;
+  if (button.classList.contains("site-blocked")) return showSiteHint(button);
   if (history.isOpen) history.close(false);
   if (tab === "site" && currentView === "3d") show("map");
   call("action", "tab", tab, "");
@@ -894,6 +1209,12 @@ $("#panel").addEventListener("click", (e) => {
   // an open <details> fires "toggle" too). Enter/Space on a summary is a click.
   const sum = e.target.closest("summary");
   if (sum && sum.parentElement.dataset.keep) keptDetails.set(sum.parentElement.dataset.keep, !sum.parentElement.open);
+  const openGuideBtn = e.target.closest("button[data-open-guide]");
+  if (openGuideBtn) {
+    setChatOpen(true);
+    $("#ask input")?.focus();
+    return;
+  }
   const askBtn = e.target.closest("button[data-ask-prompt]");
   if (askBtn) {
     askQuestion(askBtn.dataset.askPrompt);
@@ -986,7 +1307,7 @@ async function choose(p) {
   closeSuggest();
   search.input.value = p.detail && p.kind !== "coordinate" ? `${p.label}, ${p.detail}` : p.label;
   const view = await call("goTo", p.lon, p.lat, p.zoom, search.input.value);
-  if (view?.map.pin && !view.error) setMapSearch(false, document.activeElement === search.input);
+  if (view?.map.siteSelected && !view.error) setMapSearch(false, document.activeElement === search.input);
 }
 
 search.input.addEventListener("input", () => {
@@ -1043,7 +1364,7 @@ search.form.addEventListener("submit", async (e) => {
   try {
     const c = map.getCenter();
     const view = await call("search", q, c.lng, c.lat);
-    if (view?.map.pin && !view.error) setMapSearch(false, document.activeElement === search.input);
+    if (view?.map.siteSelected && !view.error) setMapSearch(false, document.activeElement === search.input);
   } finally { setBusy(false); }
 });
 // The AI chat lives in a collapsible right panel so the stage uses full
@@ -1055,7 +1376,6 @@ function setChatOpen(open) {
   chatOpen = open;
   $("#layout").classList.toggle("chat-open", open);
   $("#askpane").hidden = !open;
-  $("#chat-toggle").setAttribute("aria-expanded", String(open));
   if (open) {
     const chat = $("#chat");
     chat.scrollTop = chat.scrollHeight;
@@ -1282,13 +1602,12 @@ $("#ask").addEventListener("submit", (e) => {
   e.preventDefault();
   askQuestion(e.target.q.value);
 });
-$("#chat-toggle").addEventListener("click", () => {
-  setChatOpen(!chatOpen);
-  if (chatOpen) $("#ask input").focus();
+$("#chat").addEventListener("click", (e) => {
+  const chip = e.target.closest("button[data-ask-prompt]");
+  if (chip) askQuestion(chip.dataset.askPrompt);
 });
 $("#chat-fold").addEventListener("click", () => {
   setChatOpen(false);
-  $("#chat-toggle").focus();
 });
 $("#upload-model").addEventListener("click", openImportDialog);
 $("#remove-model").addEventListener("click", async () => {
@@ -1331,7 +1650,7 @@ async function loadModel(raw, positions, savedState) {
   syncModelTools();
   if (!savedState) history.add(view.report, lastGeometry, L("sampleName"));
   const rendering = apply(view);
-  if (savedState) show("3d");
+  if (savedState && view.map.pin) show("3d");
   else {
     if (currentView !== "map3d") show("map");
     $("#model-title")?.focus({ preventScroll: true });

@@ -109,6 +109,67 @@ func TestPlanPassAndFail(t *testing.T) {
 	}
 }
 
+func Test3DSiteConflictsAndProtrusion(t *testing.T) {
+	p := &Plan{
+		ID:       "3D-TEST",
+		Boundary: polyGeom(square(0, 0, 100)),
+		ContextBuildings: []ContextBuilding{
+			{ID: "nb-1", Name: "North Neighbor", Role: "Preserved 5-storey wing", Height: 16, Preserved: true, Geometry: polyGeom(square(30, 30, 10))},
+		},
+		Regulations: []PlanRegulation{
+			{ID: "h-court", Label: "h2", Text: "Högsta nockhöjd är 8,5 meter.", Value: f(8.5), ValueType: "max", Unit: "meter", Geometry: polyGeom(square(0, 0, 100))},
+		},
+	}
+
+	// 1. Overlapping neighbor + roof protruding above 8.5 m.
+	in := Input{
+		Model: Model{
+			Footprint: square(25, 25, 10), FootprintMethod: "exact",
+			RidgeHeight: f(9.4),
+			Elements: []ElementBox{
+				{ID: "wall-0", Kind: "wall", Footprint: square(25, 25, 10), MinZ: 0, MaxZ: 3.0},
+				{ID: "roof", Kind: "roof", Footprint: square(25, 25, 10), MinZ: 9.0, MaxZ: 9.4},
+			},
+		},
+		Plan: p,
+	}
+	out := Check(in, nil)
+	col := find(t, out, "dp.neighborCollision")
+	if col.Status != Fail || len(col.Elements) < 2 {
+		t.Errorf("expected 3D neighbor collision with element IDs, got %+v", col)
+	}
+	ht := find(t, out, "dp.nockhojd")
+	if ht.Status != Fail || len(ht.Elements) != 1 || ht.Elements[0] != "roof" {
+		t.Errorf("expected only roof to protrude above 8.5 m, got %+v", ht.Elements)
+	}
+
+	// 2. 2 m away from neighbor → fire separation Fail (< 4 m).
+	in.Model.Footprint = square(18, 30, 10)
+	in.Model.Elements[0].Footprint = square(18, 30, 10)
+	in.Model.Elements[1].Footprint = square(18, 30, 10)
+	out2 := Check(in, nil)
+	fsFail := find(t, out2, "dp.fireSeparation")
+	if fsFail.Status != Fail {
+		t.Errorf("expected fireSeparation Fail at 2 m, got %+v", fsFail)
+	}
+
+	// 3. 6 m away from neighbor → fire separation Manual (4-8 m).
+	in.Model.Footprint = square(14, 30, 10)
+	out3 := Check(in, nil)
+	fsMan := find(t, out3, "dp.fireSeparation")
+	if fsMan.Status != Manual {
+		t.Errorf("expected fireSeparation Manual at 6 m, got %+v", fsMan)
+	}
+
+	// 4. 10 m away from neighbor → fire separation Pass (>= 8 m).
+	in.Model.Footprint = square(10, 30, 10)
+	out4 := Check(in, nil)
+	fsPass := find(t, out4, "dp.fireSeparation")
+	if fsPass.Status != Pass {
+		t.Errorf("expected fireSeparation Pass at 10 m, got %+v", fsPass)
+	}
+}
+
 func TestApproxFootprintNeverFails(t *testing.T) {
 	in := Input{Model: Model{Footprint: square(8, 8, 12), FootprintMethod: "convexHull"}, Plan: plan()}
 	if r := find(t, Check(in, nil), "dp.prickmark"); r.Status != Manual {

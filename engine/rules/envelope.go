@@ -29,11 +29,19 @@ func Envelope(p *Plan, baseElevation *float64, l i18n.Lang) ([]EnvelopePart, []s
 	if err != nil || len(boundary) == 0 {
 		return nil, nil
 	}
-	// Land that must stay free of main buildings.
+	// Land that must stay free of main buildings (prickmark, korsmark, and
+	// preserved existing 3D structures on the block).
 	var blocked polyclip.Polygon
 	for _, r := range p.Regulations {
 		if k := classify(r); (k == kindPrickmark || k == kindKorsmark) && r.Geometry != nil {
 			if g, err := r.Geometry.polygons(); err == nil {
+				blocked = append(blocked, g...)
+			}
+		}
+	}
+	for _, cb := range p.ContextBuildings {
+		if cb.Preserved && cb.Geometry != nil {
+			if g, err := cb.Geometry.polygons(); err == nil {
 				blocked = append(blocked, g...)
 			}
 		}

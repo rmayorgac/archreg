@@ -32,11 +32,33 @@
     <svg viewBox="0 0 24 24" width="36" height="36" aria-hidden="true"><path fill="currentColor" d="M12 2a7 7 0 0 0-7 7c0 5.25 7 13 7 13s7-7.75 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"/></svg>
     <p><b>{{t "Pick a site"}}</b></p>
     <p class="muted">{{t "Click the map or search."}}</p>
+    {{if .QuickSites}}
+    <div class="quick-sites">
+      <p class="quick-sites-title small muted">{{t "Or start with a curated Stockholm test site:"}}</p>
+      {{range .QuickSites}}
+      <button type="button" class="quick-site" data-action="quick-site" data-value="{{.Coords}}">
+        <strong>{{.Title}}</strong>
+        <span class="small muted">{{.Subtitle}}</span>
+      </button>
+      {{end}}
+    </div>
+    {{end}}
   </div>
 {{else}}
   <h2 class="address">{{.Pin.Address}}</h2>
   {{if not .Plans}}
     <p class="muted">{{t "No digital detaljplan here. Check the municipality's plan map."}}</p>
+    {{if .QuickSites}}
+    <div class="quick-sites">
+      <p class="quick-sites-title small muted">{{t "Jump to a curated test site:"}}</p>
+      {{range .QuickSites}}
+      <button type="button" class="quick-site" data-action="quick-site" data-value="{{.Coords}}">
+        <strong>{{.Title}}</strong>
+        <span class="small muted">{{.Subtitle}}</span>
+      </button>
+      {{end}}
+    </div>
+    {{end}}
   {{else}}
     {{if gt (len .Plans) 1}}
       <select class="plan-pick" data-action="plan" aria-label="{{t "Plan"}}">{{range $i, $p := .Plans}}<option value="{{$i}}" {{if eq $i $.PlanIdx}}selected{{end}}>{{$p.ID}}</option>{{end}}</select>
@@ -45,8 +67,9 @@
     <p class="plan-line">
       <b>{{.ID}}</b>{{if .LegallyBinding}} · {{slice .LegallyBinding 0 4}}{{end}}
       {{if .URL}} · <a href="{{.URL}}" target="_blank" rel="noopener">{{t "Plan"}} ↗</a>{{end}}
-      {{if and $.Index $.Index.Sample}}<span class="chip draft" title="{{t "Fictional sample plans. Add Lantmäteriet credentials for real ones (see README)."}}">{{t "sample"}}</span>{{end}}
+      {{if and $.Index $.Index.Sample}}<span class="chip draft" title="{{t "Curated Stockholm prototype sites based on real block geometry and surrounding 3D buildings."}}">{{t "sample"}}</span>{{end}}
     </p>
+    {{if .Summary}}<p class="site-summary small">{{.Summary}}</p>{{end}}
     {{if .PDFOnly}}<p class="note warn small">{{t "Scanned plan only: check it by hand."}}</p>{{end}}
     {{end}}
     {{if .ByDate}}<p class="muted small">{{.ByDate}}</p>{{end}}
@@ -59,15 +82,23 @@
       <ul class="regs">{{range .Rest}}{{template "reg" .}}{{end}}</ul></details>{{end}}
     </details>
     {{end}}
+    <div class="guide-dock">
+      <p class="small muted">{{t "Need help interpreting this site's rules?"}}</p>
+      <div class="guide-chips">
+        <button type="button" class="guide-chip" data-ask-prompt="{{t "Summarize the key site constraints and 3D limits here."}}">{{t "Summarize site limits"}}</button>
+        <button type="button" class="guide-chip" data-ask-prompt="{{t "Explain the prickmark, korsmark, and height zones on this site."}}">{{t "Explain site zones"}}</button>
+        <button type="button" class="guide-chip subtle" data-open-guide="true">{{t "Open guide"}}</button>
+      </div>
+    </div>
   {{end}}
 {{end}}
 {{end}}
 
 {{define "reg"}}<li class="reg kind-{{if .Kind}}{{.Kind}}{{else}}manual{{end}}{{if .AtModel}} at-model{{end}}">
   <details><summary>{{if .Code}}<span class="chip">{{.Code}}</span>{{end}}<span class="s">{{.Short}}</span>{{if gt .Count 1}}<span class="muted n">×{{.Count}}</span>{{end}}</summary>
-  {{if and .Plain (ne .Plain .Short)}}<p class="small plain">{{.Plain}}</p>{{end}}
+  {{if .Reason}}<p class="small plain">{{.Reason}}</p>{{else if and .Plain (ne .Plain .Short)}}<p class="small plain">{{.Plain}}</p>{{end}}
   {{if ne .Short .Text}}<q class="small">{{.Text}}</q>{{end}}
-  <p class="reg-ask"><button type="button" class="ask-issue" data-ask-prompt="{{.Ask}}" title="{{t "Ask AI what this regulation means"}}">{{t "Ask AI"}}</button></p></details>
+  <p class="reg-ask"><button type="button" class="more-btn" data-ask-prompt="{{.Ask}}" data-more-reg="{{.ID}}" title="{{t "More details and guidance on this regulation"}}">{{t "More"}}</button></p></details>
 </li>{{end}}
 
 {{define "model"}}
@@ -119,7 +150,10 @@
     <p>{{t "Select a site to include its detailed development plan, then import a building model."}}</p>
   </div>
 {{else}}
-  <h2 class="verdict">{{t "Detailed results"}}</h2>
+  <div class="results-head">
+    <h2 class="verdict">{{t "Detailed results"}}</h2>
+    <p class="small muted results-hint">{{t "Select a check to highlight affected parts in 3D, or click More for fix options."}}</p>
+  </div>
   {{if not .Pin}}<p class="muted">{{t "Pick a site to check the detaljplan too."}}</p>{{end}}
   {{if and .Pin (not .Plan)}}<p class="note warn">{{t "No digital detaljplan here. Check the municipality's plan map."}}</p>{{end}}
   {{range .Sections}}
@@ -140,6 +174,14 @@
       </details>
     {{end}}
   {{end}}
+  <div class="guide-dock">
+    <p class="small muted">{{t "Want a guided action plan for these checks?"}}</p>
+    <div class="guide-chips">
+      <button type="button" class="guide-chip" data-ask-prompt="{{t "Prioritize the most important fixes for my building."}}">{{t "Prioritize fixes"}}</button>
+      <button type="button" class="guide-chip" data-ask-prompt="{{t "Explain any 3D site conflicts with neighbors or height limits."}}">{{t "Explain 3D conflicts"}}</button>
+      <button type="button" class="guide-chip subtle" data-open-guide="true">{{t "Open guide"}}</button>
+    </div>
+  </div>
   <p class="disclaimer">{{t "Learning tool, not an official review."}}</p>
 {{end}}
 {{end}}
@@ -154,9 +196,9 @@
     <button type="button" class="row" data-action="select" data-value="{{.I}}" aria-expanded="{{.Selected}}">
       <span class="t">{{.Title}}{{if gt .Count 1}} <span class="muted">×{{.Count}}</span>{{end}}{{if .R.Draft}} <span class="chip draft">{{t "draft"}}</span>{{end}}</span>
       {{if .Metric}}<span class="m">{{.Metric}}</span>{{end}}
-      <span class="tag">{{.Tag}}</span>
+      <span class="tag{{if eq .R.Group "detaljplan"}} tag-site{{end}}">{{.Tag}}</span>
     </button>
-    <button type="button" class="ask-issue" data-ask-prompt="{{.AskPrompt}}" title="{{t "Ask AI about this issue"}}" aria-label="{{t "Ask AI about this issue"}}">{{t "Ask AI"}}</button>
+    <button type="button" class="more-btn" data-ask-prompt="{{.AskPrompt}}" data-more-issue="{{.Key}}" title="{{t "More details and fix guidance for this check"}}" aria-label="{{t "More details and fix guidance for this check"}}">{{t "More"}}</button>
   </div>
   {{if .Selected}}
   <div class="detail">
@@ -175,5 +217,28 @@
 {{end}}
 
 {{define "chat"}}
-{{range .}}{{if eq .From "app"}}<div class="msg app md{{if .AI}} ai{{end}}">{{md .Text}}{{if .AI}}<span class="ai-tag">{{t "AI · verify against official rules"}}</span>{{end}}</div>{{else}}<div class="msg {{.From}}">{{.Text}}</div>{{end}}{{end}}
+{{$last := len .}}
+{{range $i, $m := .}}
+  {{if eq $m.From "app"}}
+    <div class="msg app md{{if $m.AI}} ai{{end}}{{if $m.Verified}} verified{{end}}">
+      {{md $m.Text}}
+      {{if $m.Verified}}
+        <span class="guide-source">
+          {{t "Verified guide"}}{{if $m.Source}} · {{if $m.SourceURL}}<a href="{{$m.SourceURL}}" target="_blank" rel="noopener">{{$m.Source}} ↗</a>{{else}}{{$m.Source}}{{end}}{{end}}
+        </span>
+      {{else if $m.AI}}
+        <span class="ai-tag">{{t "Grounded in active plan & BFS rules · verify official text"}}</span>
+      {{end}}
+      {{if and $m.FollowUps (eq (add $i 1) $last)}}
+        <div class="followup-chips">
+          {{range $m.FollowUps}}
+            <button type="button" class="followup-chip" data-ask-prompt="{{.}}">{{.}}</button>
+          {{end}}
+        </div>
+      {{end}}
+    </div>
+  {{else}}
+    <div class="msg {{$m.From}}">{{$m.Text}}</div>
+  {{end}}
+{{end}}
 {{end}}

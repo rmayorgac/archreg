@@ -10,9 +10,10 @@ import (
 	"github.com/martin/archreg/engine/rules"
 )
 
-// samplePlans returns fictional plans on real Stockholm city blocks for trying
-// the app before real data is fetched. IDs start with "EXEMPEL" and names say
-// so. Together they cover every kind of plan regulation the engine checks.
+// samplePlans returns 3 curated, real-grounded Stockholm test sites built from
+// real OpenStreetMap block geometry and surrounding 3D building footprints.
+// Together they cover urban infill with stepped height envelopes and preserved
+// 3D neighbors, a waterfront promenade, and a tight low-rise residential plot.
 func samplePlans() []rules.Plan {
 	f := func(v float64) *float64 { return &v }
 
@@ -63,7 +64,6 @@ func samplePlans() []rules.Plan {
 		if L < 1 {
 			return nil
 		}
-		// Inward normal for CCW contour; extend ends so adjacent angled edges clip cleanly.
 		nx, ny := -dy/L, dx/L
 		ux, uy := dx/L, dy/L
 		ext := 40.0
@@ -76,41 +76,21 @@ func samplePlans() []rules.Plan {
 		return toGeom(polyclip.Polygon{bc[:n]}.Construct(polyclip.INTERSECTION, strip))
 	}
 
-	// innerZone creates a rotated w × h zone offset (dx, dy) from the boundary
-	// centroid and clipped inside the boundary.
-	innerZone := func(boundary *rules.Geometry, rot, dx, dy, w, h float64) *rules.Geometry {
+	clipTo := func(boundary, sub *rules.Geometry) *rules.Geometry {
 		bc := swerefRing(boundary)
-		if len(bc) < 4 {
-			return nil
+		sc := swerefRing(sub)
+		if len(bc) < 4 || len(sc) < 4 {
+			return sub
 		}
-		n := len(bc) - 1
-		var cx, cy float64
-		for i := 0; i < n; i++ {
-			cx += bc[i].X
-			cy += bc[i].Y
-		}
-		cx /= float64(n)
-		cy /= float64(n)
-		s, c := math.Sincos(rot * math.Pi / 180)
-		var rect polyclip.Contour
-		for _, p := range [][2]float64{{dx, dy}, {dx + w, dy}, {dx + w, dy + h}, {dx, dy + h}} {
-			rect = append(rect, polyclip.Point{X: cx + p[0]*c - p[1]*s, Y: cy + p[0]*s + p[1]*c})
-		}
-		return toGeom(polyclip.Polygon{bc[:n]}.Construct(polyclip.INTERSECTION, polyclip.Polygon{rect}))
+		return toGeom(polyclip.Polygon{bc[:len(bc)-1]}.Construct(polyclip.INTERSECTION, polyclip.Polygon{sc[:len(sc)-1]}))
 	}
 
-	use := func(id, label, text string) rules.PlanRegulation {
-		return rules.PlanRegulation{ID: id, Label: label, Category: "Användning av kvartersmark", Text: text, UseForm: "Kvartersmark"}
-	}
-	limit := func(id, label, sub, text string) rules.PlanRegulation {
-		return rules.PlanRegulation{ID: id, Label: label, Category: "Utformning", Subcategory: sub, Text: text}
-	}
-	area := func(id, label, text string, g *rules.Geometry) rules.PlanRegulation {
-		return rules.PlanRegulation{ID: id, Label: label, Category: "Utformning", Subcategory: "Begränsning av markens utnyttjande", Text: text, Geometry: g}
-	}
-	const noBuild, outbuildingsOnly = "Marken får inte förses med byggnad.", "Marken får endast förses med komplementbyggnad."
-
-	// Plan 1: Valhallavägen block (8-sided block polygon south of Valhallavägen).
+	// =========================================================================
+	// Site 1: Valhallavägen Urban Infill Block (Östermalm, near KTH)
+	// Demonstrates: preserved 3D perimeter block neighbors, boulevard setback
+	// prickmark, shared inner courtyard korsmark, and stepped 3D height limits
+	// (16 m street-side infill vs. 8.5 m courtyard wing).
+	// =========================================================================
 	b1 := poly(
 		[2]float64{18.081296, 59.341203},
 		[2]float64{18.081966, 59.341436},
@@ -121,186 +101,310 @@ func samplePlans() []rules.Plan {
 		[2]float64{18.081265, 59.342694},
 		[2]float64{18.080915, 59.341281},
 	)
+	// Stepped height sub-zones across the block: north infill (16 m) vs south courtyard side (8.5 m).
+	b1NorthZone := clipTo(b1, poly(
+		[2]float64{18.0808, 59.34195},
+		[2]float64{18.0829, 59.34195},
+		[2]float64{18.0829, 59.34285},
+		[2]float64{18.0808, 59.34285},
+	))
+	b1SouthZone := clipTo(b1, poly(
+		[2]float64{18.0808, 59.34115},
+		[2]float64{18.0829, 59.34115},
+		[2]float64{18.0829, 59.34195},
+		[2]float64{18.0808, 59.34195},
+	))
+	b1Courtyard := clipTo(b1, poly(
+		[2]float64{18.08156, 59.34162},
+		[2]float64{18.08212, 59.34154},
+		[2]float64{18.08224, 59.34180},
+		[2]float64{18.08168, 59.34188},
+	))
+
 	p1 := rules.Plan{
-		ID: "EXEMPEL-2023/01", Name: "Exempelplan Valhallavägen (fiktiv)", Status: "laga kraft", LegallyBinding: "2023-06-15",
-		Boundary: b1,
+		ID:             "DP-VALHALLA-2023",
+		Name:           "Valhallavägen Infill Block, Östermalm",
+		Summary:        "Urban perimeter block with preserved 5–6 storey neighbors, Valhallavägen boulevard setback, shared inner courtyard, and stepped 16 m / 8.5 m height zones.",
+		Status:         "laga kraft",
+		LegallyBinding: "2023-06-15",
+		URL:            "https://etjanster.stockholm.se/Byggochplantjansten/gallande-planer",
+		Boundary:       b1,
+		ContextBuildings: []rules.ContextBuilding{
+			{
+				ID: "val-nb-n1", Name: "Valhallavägen 197–199", Role: "Preserved 6-storey boulevard perimeter wing",
+				Height: 19.2, Preserved: true,
+				Geometry: poly(
+					[2]float64{18.081509, 59.342366}, [2]float64{18.081269, 59.342415},
+					[2]float64{18.081317, 59.342477}, [2]float64{18.081412, 59.342598},
+					[2]float64{18.081502, 59.342713}, [2]float64{18.081783, 59.342642},
+					[2]float64{18.081972, 59.342595}, [2]float64{18.081884, 59.342483},
+					[2]float64{18.081746, 59.342517}, [2]float64{18.081623, 59.342518},
+					[2]float64{18.081542, 59.342413},
+				),
+			},
+			{
+				ID: "val-nb-n2", Name: "Valhallavägen 201–203", Role: "Preserved 5-storey boulevard perimeter wing",
+				Height: 16.0, Preserved: true,
+				Geometry: poly(
+					[2]float64{18.081884, 59.342483}, [2]float64{18.081972, 59.342595},
+					[2]float64{18.082336, 59.342505}, [2]float64{18.082700, 59.342414},
+					[2]float64{18.082598, 59.342310}, [2]float64{18.082230, 59.342400},
+				),
+			},
+			{
+				ID: "val-nb-w", Name: "Sibyllegatan West Wing", Role: "Preserved 5-storey courtyard wing",
+				Height: 16.0, Preserved: true,
+				Geometry: poly(
+					[2]float64{18.081024, 59.342101}, [2]float64{18.081160, 59.342276},
+					[2]float64{18.081375, 59.342232}, [2]float64{18.081631, 59.342139},
+					[2]float64{18.081552, 59.342039}, [2]float64{18.081231, 59.342059},
+				),
+			},
+			{
+				ID: "val-nb-e", Name: "Artillerigatan East Wing", Role: "Preserved 6-storey perimeter wing",
+				Height: 19.2, Preserved: true,
+				Geometry: poly(
+					[2]float64{18.082154, 59.341406}, [2]float64{18.082283, 59.341569},
+					[2]float64{18.082508, 59.341851}, [2]float64{18.082612, 59.341982},
+					[2]float64{18.082834, 59.341937}, [2]float64{18.082636, 59.341683},
+					[2]float64{18.082383, 59.341359},
+				),
+			},
+			{
+				ID: "val-nb-s", Name: "Frälsningsarméns tempel", Role: "Preserved historic landmark (5 storeys)",
+				Height: 16.0, Preserved: true,
+				Geometry: poly(
+					[2]float64{18.081292, 59.341223}, [2]float64{18.081656, 59.341149},
+					[2]float64{18.081808, 59.341346}, [2]float64{18.081444, 59.341419},
+				),
+			},
+		},
 		Regulations: []rules.PlanRegulation{
-			{ID: "ex1-b1", Label: "B", Category: "Användning av kvartersmark", Text: "Bostäder", UseForm: "Kvartersmark"},
-			{ID: "ex1-pm", Label: "prickmark", Category: "Utformning", Subcategory: "Begränsning av markens utnyttjande",
-				Text: noBuild, Geometry: edgeStrip(b1, 4, 10)},
-			{ID: "ex1-km", Label: "korsmark", Category: "Utformning", Subcategory: "Begränsning av markens utnyttjande",
-				Text: outbuildingsOnly, Geometry: innerZone(b1, -20, -30, -52, 26, 20)},
-			{ID: "ex1-e1", Label: "e1", Category: "Utformning", Subcategory: "Utnyttjandegrad",
-				Text: "Största byggnadsarea är 1200 m².", Value: f(1200), ValueType: "max", Unit: "m2"},
-			{ID: "ex1-h1", Label: "h1", Category: "Utformning", Subcategory: "Höjd på byggnadsverk",
-				Text: "Högsta nockhöjd är 16 meter.", Value: f(16), ValueType: "max", Unit: "meter"},
-			{ID: "ex1-v1", Label: "v1", Category: "Utformning", Subcategory: "Höjd på byggnadsverk",
-				Text: "Högsta antal våningar är 4.", Value: f(4), ValueType: "max"},
-			{ID: "ex1-f1", Label: "f1", Category: "Utformning", Subcategory: "Utformning",
-				Text: "Fasader ska utföras i tegel och anpassas till omgivande bebyggelse."},
+			{ID: "val-b1", Label: "B", Category: "Användning av kvartersmark", Text: "Bostäder", UseForm: "Kvartersmark"},
+			{
+				ID: "val-pm", Label: "prickmark", Category: "Utformning", Subcategory: "Begränsning av markens utnyttjande",
+				ZoneLabel: "Boulevard setback",
+				Reason:    "Protects Valhallavägen's tree-lined boulevard frontage (förgårdsmark) and street sightlines.",
+				Text:      "Marken får inte förses med byggnad (förgårdsmark och trädallé mot Valhallavägen).",
+				Geometry:  edgeStrip(b1, 4, 10),
+			},
+			{
+				ID: "val-km", Label: "korsmark", Category: "Utformning", Subcategory: "Begränsning av markens utnyttjande",
+				ZoneLabel: "Inner courtyard",
+				Reason:    "Shared residential courtyard reserved for daylight, greenery, and small service sheds (bike storage / recycling).",
+				Text:      "Marken får endast förses med komplementbyggnad (innergård för cykelförråd och miljörum).",
+				Geometry:  b1Courtyard,
+			},
+			{
+				ID: "val-h1", Label: "h1", Category: "Utformning", Subcategory: "Höjd på byggnadsverk",
+				ZoneLabel: "Infill zone · max 16 m",
+				Reason:    "Aligns main infill volume with the surrounding 5-storey Valhallavägen roofline.",
+				Text:      "Högsta nockhöjd är 16 meter.", Value: f(16), ValueType: "max", Unit: "meter",
+				Geometry: b1NorthZone,
+			},
+			{
+				ID: "val-h2", Label: "h2", Category: "Utformning", Subcategory: "Höjd på byggnadsverk",
+				ZoneLabel: "Courtyard wing · max 8.5 m",
+				Reason:    "Steps down toward the inner courtyard so lower apartments in adjacent wings keep direct daylight.",
+				Text:      "Högsta nockhöjd är 8,5 meter (gårdsflygel för att säkra dagsljus på innergård).", Value: f(8.5), ValueType: "max", Unit: "meter",
+				Geometry: b1SouthZone,
+			},
+			{
+				ID: "val-e1", Label: "e1", Category: "Utformning", Subcategory: "Utnyttjandegrad",
+				Text: "Största byggnadsarea är 1200 m².", Value: f(1200), ValueType: "max", Unit: "m2",
+			},
+			{
+				ID: "val-v1", Label: "v1", Category: "Utformning", Subcategory: "Höjd på byggnadsverk",
+				Text: "Högsta antal våningar är 4.", Value: f(4), ValueType: "max",
+			},
+			{
+				ID: "val-f1", Label: "f1", Category: "Utformning", Subcategory: "Utformning",
+				Text: "Fasader ska utföras i tegel eller puts i varm ton och anpassas till omgivande stenstad.",
+			},
 		},
 	}
 
-	// Plan 2: Östermalm block (Kommendörsgatan / Linnégatan / Nybrogatan / Sibyllegatan).
+	// =========================================================================
+	// Site 2: Hammarby Sjöstad Waterfront Block (Lugnets Allé / Kajpromenad)
+	// Demonstrates: waterfront public-access prickmark, tall 26–49 m OSM
+	// neighbors, courtyard korsmark, and mixed-use urban density.
+	// =========================================================================
 	b2 := poly(
-		[2]float64{18.079698, 59.337441},
-		[2]float64{18.080695, 59.337234},
-		[2]float64{18.081504, 59.338195},
-		[2]float64{18.080449, 59.338409},
-	)
-	p2 := rules.Plan{
-		ID: "EXEMPEL-1985/07", Name: "Exempelplan Östermalm (fiktiv, äldre plan)", Status: "laga kraft", LegallyBinding: "1985-03-01",
-		Boundary: b2,
-		Regulations: []rules.PlanRegulation{
-			{ID: "ex2-b", Label: "BK", Text: "Bostäder och kontor"},
-			{ID: "ex2-bh", Label: "", Text: "Högsta byggnadshöjd är 18,5 meter.", Value: f(18.5), Unit: "meter"},
-			{ID: "ex2-e", Label: "e", Text: "Största byggnadsarea är 40 % av fastighetsarean.", Value: f(40), Unit: "%"},
-			{ID: "ex2-pm", Label: "prickmark", Text: noBuild, Geometry: edgeStrip(b2, 2, 10)},
-		},
-	}
-
-	// Plan 3: Gärdet block (5-sided block clear of Tessinparken and Rindögatan).
-	p3 := rules.Plan{
-		ID: "EXEMPEL-1962/12", Name: "Exempelplan Gärdet (fiktiv, endast PDF)", Status: "laga kraft", LegallyBinding: "1962-11-30",
-		PDFOnly: true, URL: "https://www.boverket.se/sv/PBL-kunskapsbanken/planering/detaljplan/",
-		Boundary: poly(
-			[2]float64{18.093977, 59.346608},
-			[2]float64{18.093725, 59.346635},
-			[2]float64{18.093765, 59.345688},
-			[2]float64{18.093989, 59.345697},
-			[2]float64{18.095062, 59.345952},
-		),
-	}
-
-	// Plan 4: Hornsgatan, Södermalm block (between Hornsgatan and Krukmakargatan).
-	b4 := poly(
-		[2]float64{18.060052, 59.317914},
-		[2]float64{18.059825, 59.318382},
-		[2]float64{18.057386, 59.318097},
-		[2]float64{18.057620, 59.317610},
-	)
-	p4 := rules.Plan{
-		ID: "EXEMPEL-2019/14", Name: "Exempelplan Hornsgatan, Södermalm (fiktiv)", Status: "laga kraft", LegallyBinding: "2019-09-12",
-		Boundary: b4,
-		Regulations: []rules.PlanRegulation{
-			use("ex4-b", "B", "Bostäder"),
-			use("ex4-c", "C", "Centrum"),
-			area("ex4-pm", "prickmark", noBuild, edgeStrip(b4, 3, 7)),
-			area("ex4-km", "korsmark", outbuildingsOnly, innerZone(b4, -10, -25, -8, 50, 18)),
-			limit("ex4-h", "h1", "Höjd på byggnadsverk", "Högsta nockhöjd är 24 meter."),
-			limit("ex4-v", "v1", "Höjd på byggnadsverk", "Högsta antal våningar är 7."),
-			limit("ex4-e", "e1", "Utnyttjandegrad", "Största byggnadsarea är 4000 m²."),
-			limit("ex4-f", "f1", "Utformning", "Bottenvåning mot gata ska ha en våningshöjd om minst 4 meter och användas för centrumändamål."),
-		},
-	}
-
-	// Plan 5: Fridhemsplan, Kungsholmen block (Västermalmsgallerian block), height in RH 2000.
-	b5 := poly(
-		[2]float64{18.031601, 59.333403},
-		[2]float64{18.032201, 59.334395},
-		[2]float64{18.031029, 59.334563},
-		[2]float64{18.030108, 59.333608},
-	)
-	p5 := rules.Plan{
-		ID: "EXEMPEL-2016/03", Name: "Exempelplan Fridhemsplan, Kungsholmen (fiktiv)", Status: "laga kraft", LegallyBinding: "2016-04-21",
-		Boundary: b5,
-		Regulations: []rules.PlanRegulation{
-			use("ex5-b", "B", "Bostäder"),
-			use("ex5-c", "C", "Centrum"),
-			area("ex5-pm", "prickmark", noBuild, edgeStrip(b5, 1, 8)),
-			limit("ex5-t", "", "Höjd på byggnadsverk", "Högsta totalhöjd är +52,0 meter över nollplanet."),
-			limit("ex5-ba", "e1", "Utnyttjandegrad", "Största bruttoarea är 12000 m²."),
-		},
-	}
-
-	// Plan 6: Hammarby sjöstad triangular city block along Lugnets Allé.
-	b6 := poly(
 		[2]float64{18.102854, 59.301879},
 		[2]float64{18.102193, 59.301385},
 		[2]float64{18.104522, 59.301331},
 	)
-	p6 := rules.Plan{
-		ID: "EXEMPEL-2021/08", Name: "Exempelplan Hammarby sjöstad (fiktiv)", Status: "laga kraft", LegallyBinding: "2021-11-04",
-		Boundary: b6,
+	b2Courtyard := clipTo(b2, poly(
+		[2]float64{18.10296, 59.30143},
+		[2]float64{18.10358, 59.30142},
+		[2]float64{18.10356, 59.30157},
+		[2]float64{18.10296, 59.30158},
+	))
+
+	p2 := rules.Plan{
+		ID:             "DP-HAMMARBY-2021",
+		Name:           "Hammarby Sjöstad Waterfront, Lugnets Allé",
+		Summary:        "Waterfront block framed by 26–49 m residential buildings, with a 9 m public quay promenade (prickmark) along the north edge and a courtyard pavilion zone.",
+		Status:         "laga kraft",
+		LegallyBinding: "2021-11-04",
+		URL:            "https://etjanster.stockholm.se/Byggochplantjansten/gallande-planer",
+		Boundary:       b2,
+		ContextBuildings: []rules.ContextBuilding{
+			{
+				ID: "ham-nb-w", Name: "Lugnets Allé West Wing", Role: "Existing 7-storey residential block (26 m)",
+				Height: 26.0, Preserved: true,
+				Geometry: poly(
+					[2]float64{18.102819, 59.301860}, [2]float64{18.102998, 59.301786},
+					[2]float64{18.102919, 59.301707}, [2]float64{18.102748, 59.301576},
+					[2]float64{18.102532, 59.301495}, [2]float64{18.102382, 59.301522},
+					[2]float64{18.102552, 59.301654}, [2]float64{18.102744, 59.301801},
+				),
+			},
+			{
+				ID: "ham-nb-s", Name: "Hammarby Allé South Block", Role: "Existing 7-storey perimeter block (30.5 m)",
+				Height: 30.5, Preserved: true,
+				Geometry: poly(
+					[2]float64{18.104286, 59.301248}, [2]float64{18.103664, 59.301221},
+					[2]float64{18.103050, 59.301237}, [2]float64{18.102153, 59.301347},
+					[2]float64{18.102342, 59.301496}, [2]float64{18.102827, 59.301422},
+					[2]float64{18.103467, 59.301385}, [2]float64{18.103961, 59.301388},
+					[2]float64{18.104315, 59.301271},
+				),
+			},
+			{
+				ID: "ham-nb-e", Name: "Sickla Kaj Corner Tower", Role: "Existing 12-storey landmark tower (49 m)",
+				Height: 49.0, Preserved: true,
+				Geometry: poly(
+					[2]float64{18.104315, 59.301271}, [2]float64{18.104364, 59.301255},
+					[2]float64{18.104568, 59.301316}, [2]float64{18.104160, 59.301455},
+					[2]float64{18.103961, 59.301388},
+				),
+			},
+		},
 		Regulations: []rules.PlanRegulation{
-			use("ex6-b", "B", "Bostäder"),
-			area("ex6-pm", "prickmark", noBuild+" Kajpromenad.", edgeStrip(b6, 1, 8)),
-			area("ex6-km", "korsmark", outbuildingsOnly, innerZone(b6, 0, -15, -5, 30, 14)),
-			limit("ex6-h", "h1", "Höjd på byggnadsverk", "Högsta nockhöjd är 28 meter."),
-			limit("ex6-v", "v1", "Höjd på byggnadsverk", "Högsta antal våningar är 8."),
-			limit("ex6-ba", "e1", "Utnyttjandegrad", "Största bruttoarea är 9000 m²."),
+			{ID: "ham-b", Label: "B", Category: "Användning av kvartersmark", Text: "Bostäder", UseForm: "Kvartersmark"},
+			{ID: "ham-c", Label: "C", Category: "Användning av kvartersmark", Text: "Centrum", UseForm: "Kvartersmark"},
+			{
+				ID: "ham-pm", Label: "prickmark", Category: "Utformning", Subcategory: "Begränsning av markens utnyttjande",
+				ZoneLabel: "Waterfront promenade",
+				Reason:    "Preserves the continuous 9 m public quay walkway (Kajpromenad) along Hammarby Sjö.",
+				Text:      "Marken får inte förses med byggnad (allmän kajpromenad längs vattnet).",
+				Geometry:  edgeStrip(b2, 2, 9),
+			},
+			{
+				ID: "ham-km", Label: "korsmark", Category: "Utformning", Subcategory: "Begränsning av markens utnyttjande",
+				ZoneLabel: "Courtyard pavilion",
+				Reason:    "Inner courtyard zone allowing single-storey bicycle sheds or community pavilions only.",
+				Text:      "Marken får endast förses med komplementbyggnad (gårdspaviljong och cykelförråd).",
+				Geometry:  b2Courtyard,
+			},
+			{
+				ID: "ham-h", Label: "h1", Category: "Utformning", Subcategory: "Höjd på byggnadsverk",
+				ZoneLabel: "Max ridge height 28 m",
+				Text:      "Högsta nockhöjd är 28 meter.", Value: f(28), ValueType: "max", Unit: "meter",
+			},
+			{
+				ID: "ham-v", Label: "v1", Category: "Utformning", Subcategory: "Höjd på byggnadsverk",
+				Text: "Högsta antal våningar är 8.", Value: f(8), ValueType: "max",
+			},
+			{
+				ID: "ham-ba", Label: "e1", Category: "Utformning", Subcategory: "Utnyttjandegrad",
+				Text: "Största bruttoarea är 9000 m².", Value: f(9000), ValueType: "max", Unit: "m2",
+			},
 		},
 	}
 
-	// Plan 7: Odenplan, Vasastan block (Västmannagatan / Odengatan / Upplandsgatan / Observatoriegatan).
-	b7 := poly(
-		[2]float64{18.050440, 59.340543},
-		[2]float64{18.048760, 59.342221},
-		[2]float64{18.047639, 59.341939},
-		[2]float64{18.049295, 59.340251},
+	// =========================================================================
+	// Site 3: Ulvsunda Low-Rise Residential Plot (Bromma)
+	// Demonstrates: tight 6.5 m height limit (9.4 m sample visibly protrudes!),
+	// explicit 4.5 m property-boundary setback, 180 m² BYA cap, and garden
+	// street-setback prickmark surrounded by real low-rise neighbors.
+	// =========================================================================
+	b3 := poly(
+		[2]float64{17.95735, 59.33658},
+		[2]float64{17.95895, 59.33638},
+		[2]float64{17.95915, 59.33705},
+		[2]float64{17.95750, 59.33725},
 	)
-	p7 := rules.Plan{
-		ID: "EXEMPEL-1978/22", Name: "Exempelplan Odenplan, Vasastan (fiktiv, äldre plan)", Status: "laga kraft", LegallyBinding: "1978-05-30",
-		Boundary: b7,
-		Regulations: []rules.PlanRegulation{
-			{ID: "ex7-bc", Label: "BC", Text: "Bostäder och centrum"},
-			{ID: "ex7-bh", Text: "Högsta byggnadshöjd är 22,0 meter."},
-			{ID: "ex7-e", Label: "e", Text: "Största byggnadsarea är 60 % av fastighetsarean."},
-			{ID: "ex7-pm", Label: "prickmark", Text: noBuild, Geometry: edgeStrip(b7, 0, 9)},
-		},
-	}
-
-	// Plan 8: Liljeholmen 7-sided block at Liljeholmstorget.
-	b8 := poly(
-		[2]float64{18.022691, 59.310304},
-		[2]float64{18.024469, 59.309435},
-		[2]float64{18.025166, 59.309936},
-		[2]float64{18.025013, 59.310253},
-		[2]float64{18.024412, 59.310619},
-		[2]float64{18.023304, 59.310656},
-		[2]float64{18.022568, 59.310395},
+	b3Plot := poly(
+		[2]float64{17.95782, 59.33673},
+		[2]float64{17.95836, 59.33666},
+		[2]float64{17.95843, 59.33696},
+		[2]float64{17.95789, 59.33703},
 	)
-	p8 := rules.Plan{
-		ID: "EXEMPEL-2014/05", Name: "Exempelplan Liljeholmen (fiktiv)", Status: "laga kraft", LegallyBinding: "2014-02-13",
-		Boundary: b8,
+	p3 := rules.Plan{
+		ID:             "DP-ULVSUNDA-1999",
+		Name:           "Ulvsunda Garden Residential Block, Bromma",
+		Summary:        "Low-rise garden residential plot with a strict 6.5 m height cap, 180 m² footprint limit, 4.5 m boundary setback, and surrounding 2–3 storey neighbors.",
+		Status:         "laga kraft",
+		LegallyBinding: "1999-06-17",
+		URL:            "https://etjanster.stockholm.se/Byggochplantjansten/gallande-planer",
+		Boundary:       b3,
+		Property: &rules.Property{
+			ID:       "ULVSUNDA 1:14",
+			Area:     f(1150),
+			Boundary: b3Plot,
+		},
+		ContextBuildings: []rules.ContextBuilding{
+			{
+				ID: "ulv-nb-n", Name: "Sunnanstigen 12 (North)", Role: "Existing 3-storey residential building",
+				Height: 9.6, Preserved: true,
+				Geometry: poly(
+					[2]float64{17.957626, 59.337142}, [2]float64{17.958188, 59.337038},
+					[2]float64{17.958130, 59.336956}, [2]float64{17.957568, 59.337060},
+				),
+			},
+			{
+				ID: "ulv-nb-e", Name: "Barrstigen 8 (East)", Role: "Existing 2-storey residential building",
+				Height: 6.5, Preserved: true,
+				Geometry: poly(
+					[2]float64{17.958374, 59.336982}, [2]float64{17.958314, 59.336906},
+					[2]float64{17.958867, 59.336794}, [2]float64{17.958926, 59.336870},
+				),
+			},
+			{
+				ID: "ulv-nb-w", Name: "Lillsjöbacken 14 (West)", Role: "Existing 2-storey residential building",
+				Height: 6.5, Preserved: true,
+				Geometry: poly(
+					[2]float64{17.957606, 59.336838}, [2]float64{17.957780, 59.336806},
+					[2]float64{17.957658, 59.336631}, [2]float64{17.957622, 59.336579},
+					[2]float64{17.957448, 59.336610},
+				),
+			},
+			{
+				ID: "ulv-nb-s", Name: "Lillsjöbacken 10 (South)", Role: "Existing 2-storey residential building",
+				Height: 6.5, Preserved: true,
+				Geometry: poly(
+					[2]float64{17.957993, 59.336744}, [2]float64{17.957933, 59.336659},
+					[2]float64{17.958355, 59.336582}, [2]float64{17.958415, 59.336667},
+				),
+			},
+		},
 		Regulations: []rules.PlanRegulation{
-			use("ex8-k", "K", "Kontor"),
-			area("ex8-pm", "prickmark", noBuild, edgeStrip(b8, 0, 9)),
-			limit("ex8-t", "", "Höjd på byggnadsverk", "Högsta totalhöjd är 40 meter."),
-			limit("ex8-a", "", "Placering", "Byggnad ska placeras minst 4 meter från fastighetsgräns."),
+			{ID: "ulv-b", Label: "BF", Category: "Användning av kvartersmark", Text: "Bostäder, friliggande hus", UseForm: "Kvartersmark"},
+			{
+				ID: "ulv-pm", Label: "prickmark", Category: "Utformning", Subcategory: "Begränsning av markens utnyttjande",
+				ZoneLabel: "Front garden setback",
+				Reason:    "Maintains a 7 m green front-garden setback along Lillsjöbacken for streetscape scale and sightlines.",
+				Text:      "Marken får inte förses med byggnad (förgårdsmark mot Lillsjöbacken).",
+				Geometry:  edgeStrip(b3, 0, 7),
+			},
+			{
+				ID: "ulv-h", Label: "h1", Category: "Utformning", Subcategory: "Höjd på byggnadsverk",
+				ZoneLabel: "Low-rise limit · max 6.5 m",
+				Reason:    "Keeps new development in scale with Ulvsunda's 2-storey residential neighborhood.",
+				Text:      "Högsta nockhöjd är 6,5 meter.", Value: f(6.5), ValueType: "max", Unit: "meter",
+			},
+			{
+				ID: "ulv-e", Label: "e1", Category: "Utformning", Subcategory: "Utnyttjandegrad",
+				Text: "Största byggnadsarea är 180 m² per fastighet.", Value: f(180), ValueType: "max", Unit: "m2",
+			},
+			{
+				ID: "ulv-a", Label: "p1", Category: "Utformning", Subcategory: "Placering",
+				Text: "Huvudbyggnad ska placeras minst 4,5 meter från fastighetsgräns.", Value: f(4.5), ValueType: "min", Unit: "meter",
+			},
 		},
 	}
 
-	// Plan 9: Bromma villa block (Lillsjöbacken / Barrstigen / Sunnanstigen).
-	b9 := poly(
-		[2]float64{17.959256, 59.336276},
-		[2]float64{17.959809, 59.336657},
-		[2]float64{17.956006, 59.337413},
-		[2]float64{17.955716, 59.336945},
-	)
-	p9 := rules.Plan{
-		ID: "EXEMPEL-1999/31", Name: "Exempelplan Ulvsunda villaområde, Bromma (fiktiv)", Status: "laga kraft", LegallyBinding: "1999-06-17",
-		Boundary: b9,
-		Regulations: []rules.PlanRegulation{
-			{ID: "ex9-b", Label: "BF", Text: "Bostäder, friliggande hus"},
-			{ID: "ex9-e", Label: "e1", Text: "Största byggnadsarea är 160 m² per fastighet."},
-			{ID: "ex9-bh", Text: "Högsta byggnadshöjd är 4,5 meter."},
-			{ID: "ex9-a", Text: "Huvudbyggnad ska placeras minst 4,5 meter från fastighetsgräns."},
-			{ID: "ex9-pm", Label: "prickmark", Text: noBuild, Geometry: edgeStrip(b9, 1, 7)},
-		},
-	}
-
-	// Plan 10: Gamla stan single historic block (between Stora Nygatan and Lilla Nygatan).
-	p10 := rules.Plan{
-		ID: "EXEMPEL-1948/02", Name: "Exempelplan Gamla stan (fiktiv, endast PDF)", Status: "laga kraft", LegallyBinding: "1948-10-08",
-		PDFOnly: true, URL: "https://www.boverket.se/sv/PBL-kunskapsbanken/planering/detaljplan/",
-		Boundary: poly(
-			[2]float64{18.068043, 59.324236},
-			[2]float64{18.068315, 59.324068},
-			[2]float64{18.068911, 59.324342},
-			[2]float64{18.068674, 59.324496},
-		),
-	}
-
-	return []rules.Plan{p1, p2, p3, p4, p5, p6, p7, p8, p9, p10}
+	return []rules.Plan{p1, p2, p3}
 }

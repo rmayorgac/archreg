@@ -143,6 +143,7 @@ func checkPlan(m *Model, p *Plan) []Result {
 	if r, ok := ctx.withinPlan(); ok {
 		out = append(out, r)
 	}
+	out = append(out, ctx.checkContextBuildings()...)
 	for _, reg := range p.Regulations {
 		out = append(out, ctx.checkRegulation(reg))
 	}
@@ -255,13 +256,28 @@ func (c *planContext) checkRegulation(reg PlanRegulation) Result {
 	case kindPrickmark:
 		r := c.result(id, title, reg, Fail, trf("%.1f m² of the building is on prickmark (land that may not be built on).", ov))
 		r.Measured, r.Required, r.Unit, r.Op, r.What = ptr(round(ov, 1)), ptr(0), "m²", "==", "area on prickmark"
+		if reg.Geometry != nil {
+			if rp, err := reg.Geometry.polygons(); err == nil {
+				if els := c.elementsInZone(rp, nil); len(els) > 0 {
+					r.Elements = els
+				}
+			}
+		}
 		if c.approx {
 			r.Status = Manual
 			r.Message += " " + trf("The footprint is approximate (%s), so check the real outline.", c.model.FootprintMethod)
 		}
 		return r
 	case kindKorsmark:
-		return c.result(id, title, reg, Manual, trf("%.1f m² of the building is on korsmark, where only komplementbyggnader (sheds, garages and similar) are allowed. Check that this part is one.", ov))
+		r := c.result(id, title, reg, Manual, trf("%.1f m² of the building is on korsmark, where only komplementbyggnader (sheds, garages and similar) are allowed. Check that this part is one.", ov))
+		if reg.Geometry != nil {
+			if rp, err := reg.Geometry.polygons(); err == nil {
+				if els := c.elementsInZone(rp, nil); len(els) > 0 {
+					r.Elements = els
+				}
+			}
+		}
+		return r
 	case kindRidgeHeight:
 		return c.height(id, title, reg, c.model.RidgeHeight, tr("nockhöjd (ridge height)"))
 	case kindTotalHeight:
@@ -292,7 +308,13 @@ func (c *planContext) height(id, title string, reg PlanRegulation, h *float64, w
 	}
 	v := *h
 	if !isAbsoluteHeight(reg) {
-		return c.compare(id, title, reg, v, "m", capitalize(what), false)
+		r := c.compare(id, title, reg, v, "m", capitalize(what), false)
+		if r.Status == Fail && r.Required != nil && !isMin(reg) {
+			if els := c.protrudingElements(reg.Geometry, *r.Required); len(els) > 0 {
+				r.Elements = els
+			}
+		}
+		return r
 	}
 	if c.model.BaseElevation == nil {
 		r := c.result(id, title, reg, Missing, tr("This limit is measured above sea level (nollplanet, RH 2000), but the model has no ground elevation. Enter the site's ground level."))
@@ -301,7 +323,168 @@ func (c *planContext) height(id, title string, reg PlanRegulation, h *float64, w
 	}
 	r := c.compare(id, title, reg, v+*c.model.BaseElevation, "m", capitalize(what), false)
 	r.ReviewInput = "baseElevation"
+	if r.Status == Fail && r.Required != nil && !isMin(reg) {
+		limitAboveGround := *r.Required - *c.model.BaseElevation
+		if els := c.protrudingElements(reg.Geometry, limitAboveGround); len(els) > 0 {
+			r.Elements = els
+		}
+	}
 	return r
+}
+
+func (c *planContext) protrudingElements(geom *Geometry, maxZ float64) []string {
+	var zone polyclip.Polygon
+	if geom != nil {
+		if rp, err := geom.polygons(); err == nil {
+			zone = rp
+		}
+	}
+	return c.elementsInZone(zone, &maxZ)
+}
+
+func (c *planContext) elementsInZone(zone polyclip.Polygon, minExceedZ *float64) []string {
+	var out []string
+	for _, el := range c.model.Elements {
+		if len(el.Footprint) < 3 {
+			continue
+		}
+		if minExceedZ != nil && el.MaxZ <= *minExceedZ+0.01 {
+			continue
+		}
+		if len(zone) > 0 {
+			ep := polyclip.Polygon{toContour(el.Footprint)}
+			if intersectionArea(ep, zone) <= 0.01 {
+				continue
+			}
+		}
+		out = append(out, el.ID)
+	}
+	return out
+}
+
+func (c *planContext) elementsNearPoly(target polyclip.Polygon, maxDist float64) []string {
+	var out []string
+	for _, el := range c.model.Elements {
+		if len(el.Footprint) < 3 {
+			continue
+		}
+		if el.Kind != "wall" && el.Kind != "window" && el.Kind != "door" && el.Kind != "roof" {
+			continue
+		}
+		ep := polyclip.Polygon{toContour(el.Footprint)}
+		if minDistance(ep, target) <= maxDist {
+			out = append(out, el.ID)
+		}
+	}
+	return out
+}
+
+// checkContextBuildings evaluates 3D spatial conflicts between the placed model
+// and preserved neighboring 3D buildings on/adjacent to the site: direct 3D
+// collisions and Swedish fire-spread separation (BFS 2024:7 5 kap. 14 §).
+func (c *planContext) checkContextBuildings() []Result {
+	if c.footprint == nil || len(c.plan.ContextBuildings) == 0 {
+		return nil
+	}
+	var out []Result
+	collided := false
+	var (
+		closestDist = -1.0
+		closestCB   *ContextBuilding
+		closestPoly polyclip.Polygon
+	)
+	for i := range c.plan.ContextBuildings {
+		cb := &c.plan.ContextBuildings[i]
+		if !cb.Preserved || cb.Geometry == nil {
+			continue
+		}
+		cbPoly, err := cb.Geometry.polygons()
+		if err != nil || len(cbPoly) == 0 {
+			continue
+		}
+		ov := intersectionArea(c.footprint, cbPoly)
+		if ov > 0.05 {
+			collided = true
+			els := c.elementsInZone(cbPoly, nil)
+			if len(els) == 0 {
+				els = []string{"footprint"}
+			}
+			src := c.source
+			src.Section = tr("3D site context")
+			out = append(out, Result{
+				RuleID:       "dp.neighborCollision",
+				Group:        GroupPlan,
+				Status:       Fail,
+				Title:        trf("3D collision with %s", cb.Name),
+				Short:        tr("3D neighbor collision"),
+				Message:      trf("%.1f m² of the building collides with preserved 3D structure %s (%.0f m tall). Move or rotate the building clear of existing structures.", ov, cb.Name, cb.Height),
+				Elements:     els,
+				Measured:     ptr(round(ov, 1)),
+				Required:     ptr(0),
+				Unit:         "m²",
+				Op:           "==",
+				What:         "overlap with neighbor",
+				Source:       src,
+				RegulationID: cb.ID,
+				Text:         fmt.Sprintf("%s (%.0f m) — %s", cb.Name, cb.Height, cb.Role),
+			})
+			continue
+		}
+		d := minDistance(c.footprint, cbPoly)
+		if closestDist < 0 || d < closestDist {
+			closestDist = d
+			closestCB = cb
+			closestPoly = cbPoly
+		}
+	}
+	if !collided && closestCB != nil {
+		src := Source{
+			Title:   "BFS 2024:7 Säkerhet i händelse av brand",
+			Section: "5 kap. 14 §",
+			URL:     "https://rinfo.boverket.se/BFS2024-7/pdf/BFS2024-7.pdf",
+		}
+		lawText := "Byggnader ska utformas med tillräckligt skydd mot brandspridning mellan byggnader. Vid ett avstånd om minst 8 meter mellan byggnader behövs normalt inget särskilt brandtekniskt skydd i yttervägg."
+		r := Result{
+			RuleID:       "dp.fireSeparation",
+			Group:        GroupPlan,
+			Short:        tr("Neighbor clearance (3D)"),
+			Measured:     ptr(round(closestDist, 1)),
+			Required:     ptr(8.0),
+			Unit:         "m",
+			Op:           ">=",
+			What:         "distance to neighbor",
+			Source:       src,
+			RegulationID: closestCB.ID,
+			Text:         lawText,
+		}
+		switch {
+		case closestDist < 4.0:
+			r.Status = Fail
+			r.Title = trf("Too close to %s (fire separation)", closestCB.Name)
+			r.Message = trf("Only %.1f m to preserved building %s (%.0f m tall) — below 4.0 m clearance and well under the 8.0 m fire-separation distance (BFS 2024:7). Move the building away or redesign the facing facade.", closestDist, closestCB.Name, closestCB.Height)
+			if els := c.elementsNearPoly(closestPoly, closestDist+1.5); len(els) > 0 {
+				r.Elements = els
+			} else {
+				r.Elements = []string{"footprint"}
+			}
+		case closestDist < 8.0:
+			r.Status = Manual
+			r.Title = trf("Fire separation to %s", closestCB.Name)
+			r.Message = trf("%.1f m to preserved building %s (%.0f m tall) — closer than 8.0 m. Verify fire-spread protection (e.g. EI 60 facade / fire-rated windows) under BFS 2024:7.", closestDist, closestCB.Name, closestCB.Height)
+			if els := c.elementsNearPoly(closestPoly, closestDist+1.5); len(els) > 0 {
+				r.Elements = els
+			} else {
+				r.Elements = []string{"footprint"}
+			}
+		default:
+			r.Status = Pass
+			r.Title = trf("Clearance to %s", closestCB.Name)
+			r.Message = trf("%.1f m to nearest preserved neighbor (%s), meeting the 8.0 m fire-separation distance.", closestDist, closestCB.Name)
+			r.Elements = []string{"footprint"}
+		}
+		out = append(out, r)
+	}
+	return out
 }
 
 func (c *planContext) buildingHeight(id, title string, reg PlanRegulation) Result {

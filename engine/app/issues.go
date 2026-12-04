@@ -69,7 +69,12 @@ func (a *App) issues() []issueSection {
 				title = r.Title
 			}
 			tag := a.Lang.T("Plan")
-			if r.Group != rules.GroupPlan {
+			if r.Group == rules.GroupPlan {
+				switch r.RuleID {
+				case "dp.neighborCollision", "dp.fireSeparation", "dp.nockhojd", "dp.totalhojd":
+					tag = a.Lang.T("Site & 3D")
+				}
+			} else {
 				tag = r.Source.Title
 				if i := strings.Index(tag, " "); i > 0 {
 					if j := strings.Index(tag[i+1:], " "); j > 0 {
@@ -208,10 +213,16 @@ func metricEN(r rules.Result, l i18n.Lang) string {
 		if r.What == "area on prickmark" {
 			return l.F("%s on prickmark", n(m))
 		}
+		if r.What == "overlap with neighbor" {
+			return l.F("%s colliding with neighbor", n(m))
+		}
 		return what + n(m)
 	case "<=", "<":
 		return l.F("%s%s · max %s", what, n(m), n(q))
 	case ">=", ">":
+		if r.What == "distance to neighbor" {
+			return l.F("%s to neighbor · needs ≥ %s", n(m), n(q))
+		}
 		return l.F("%s%s · needs ≥ %s", what, n(m), n(q))
 	}
 	return what + n(m)

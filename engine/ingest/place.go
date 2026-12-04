@@ -46,6 +46,25 @@ func (b *Building) Model(p *Placement, building rules.Element, baseElevation *fl
 		for _, q := range b.PlacedFootprint(*p) {
 			m.Footprint = append(m.Footprint, [2]float64(q))
 		}
+		for _, eb := range b.ElementBoxes {
+			local := make([]geo.Pt, len(eb.Footprint))
+			for i, q := range eb.Footprint {
+				local[i] = geo.Pt{q[0] - b.Center[0], q[1] - b.Center[1]}
+			}
+			placed := geo.Transform(local, p.RotationDeg, p.E, p.N)
+			fp := make([][2]float64, len(placed))
+			for i, q := range placed {
+				fp[i] = [2]float64(q)
+			}
+			m.Elements = append(m.Elements, rules.ElementBox{
+				ID:        eb.ID,
+				Kind:      eb.Kind,
+				Name:      eb.Name,
+				Footprint: fp,
+				MinZ:      eb.MinZ,
+				MaxZ:      eb.MaxZ,
+			})
+		}
 	}
 	th, rh, st := b.TotalHeight, b.RidgeHeight, b.Storeys
 	m.TotalHeight, m.RidgeHeight, m.Storeys = &th, &rh, &st

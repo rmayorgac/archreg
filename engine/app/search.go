@@ -227,24 +227,31 @@ func parseCoordinate(q string) (Place, bool) {
 // (which can find some things Photon can't, and falls back to the street
 // when a house number is unknown).
 func (a *App) Search(q string, biasLon, biasLat float64) *View {
+	request := a.beginSiteRequest()
 	q = strings.TrimSpace(q)
 	ps, _ := Suggest(q, biasLon, biasLat)
 	if len(ps) > 0 {
 		p := ps[0]
-		return a.GoTo(p.Lon, p.Lat, p.Zoom, joinLabel(p))
+		return a.goTo(p.Lon, p.Lat, p.Zoom, joinLabel(p), request)
 	}
 	if lon, lat, err := nominatimFn(q); err == nil {
-		return a.GoTo(lon, lat, 17, "")
+		return a.goTo(lon, lat, 17, "", request)
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.toast = a.Lang.F("No place in Sweden matches “%s”. Try a street and number, a place name, or coordinates.", q)
+	if request == a.siteRequest {
+		a.toast = a.Lang.F("No place in Sweden matches “%s”. Try a street and number, a place name, or coordinates.", q)
+	}
 	return a.view()
 }
 
-// GoTo flies to a chosen place and drops the pin there. A non-empty label
-// is used as the address, saving a reverse-geocoding round trip.
+// GoTo selects a search result. A non-empty label is used as the address,
+// saving a reverse-geocoding round trip.
 func (a *App) GoTo(lon, lat, zoom float64, label string) *View {
+	return a.goTo(lon, lat, zoom, label, a.beginSiteRequest())
+}
+
+func (a *App) goTo(lon, lat, zoom float64, label string, request uint64) *View {
 	if math.IsNaN(lon) || math.IsNaN(lat) {
 		a.mu.Lock()
 		defer a.mu.Unlock()
@@ -253,10 +260,7 @@ func (a *App) GoTo(lon, lat, zoom float64, label string) *View {
 	if zoom <= 0 {
 		zoom = 17
 	}
-	a.mu.Lock()
-	a.flyTo = []float64{lon, lat, zoom}
-	a.mu.Unlock()
-	return a.dropPin(lon, lat, label)
+	return a.dropPin(lon, lat, label, zoom, request)
 }
 
 func joinLabel(p Place) string {

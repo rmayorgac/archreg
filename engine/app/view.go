@@ -34,9 +34,11 @@ type View struct {
 // MapView holds GeoJSON for the map layers.
 type MapView struct {
 	Pin             []float64        `json:"pin,omitempty"`
-	Plans           map[string]any   `json:"plans"`
-	Regs            map[string]any   `json:"regs"`
-	Footprint       map[string]any   `json:"footprint"`
+	SiteSelected    bool             `json:"siteSelected,omitempty"`
+	Plans            map[string]any   `json:"plans"`
+	Regs             map[string]any   `json:"regs"`
+	ContextBuildings map[string]any   `json:"contextBuildings"`
+	Footprint        map[string]any   `json:"footprint"`
 	PlacementStatus *PlacementStatus `json:"placementStatus,omitempty"`
 	FlyTo           []float64        `json:"flyTo,omitempty"`
 	// Envelope: the selected plan's height limits as volumes (GeoJSON with
@@ -127,12 +129,29 @@ func (a *App) view() *View {
 			if r.Geometry == nil {
 				continue
 			}
-			kind, _ := rules.Describe(r, a.Lang)
+			kind, plain := rules.Describe(r, a.Lang)
 			rf = append(rf, map[string]any{"type": "Feature", "geometry": plans.ToWGS84(r.Geometry),
-				"properties": map[string]any{"id": r.ID, "kind": kind, "label": r.Label}})
+				"properties": map[string]any{
+					"id": r.ID, "kind": kind, "label": r.Label,
+					"zoneLabel": r.ZoneLabel, "reason": r.Reason, "plain": plain, "text": r.Text,
+				}})
 		}
 	}
 	v.Map.Regs = fc(rf)
+	var cbf []map[string]any
+	if sel != nil {
+		for _, cb := range sel.ContextBuildings {
+			if cb.Geometry == nil {
+				continue
+			}
+			cbf = append(cbf, map[string]any{"type": "Feature", "geometry": plans.ToWGS84(cb.Geometry),
+				"properties": map[string]any{
+					"id": cb.ID, "name": cb.Name, "role": cb.Role,
+					"height": cb.Height, "preserved": cb.Preserved,
+				}})
+		}
+	}
+	v.Map.ContextBuildings = fc(cbf)
 	var ff []map[string]any
 	if a.Building != nil && a.Placement != nil {
 		v.Map.PlacementStatus = a.placementStatus()
@@ -190,14 +209,14 @@ func (a *App) view() *View {
 	// 3D.
 	if a.Building != nil || a.newMesh {
 		m := &Model3D{Rebuild: a.newMesh && a.Building != nil, Clear: a.Building == nil, Fit: a.fitModel, Highlight: []string{}}
-		// Highlight every element in the selected row (all three windows).
-		for _, r := range a.selectedIssue() {
-			if r.Group != rules.GroupRegulations {
-				continue
-			}
-			for _, id := range r.Elements {
-				if id != "building" {
-					m.Highlight = append(m.Highlight, id)
+		// Highlight offending 3D elements ONLY on the Regulation checks tab
+		// so Site and Model views always render the original solid model.
+		if a.Tab == "results" {
+			for _, r := range a.selectedIssue() {
+				for _, id := range r.Elements {
+					if id != "building" && id != "footprint" {
+						m.Highlight = append(m.Highlight, id)
+					}
 				}
 			}
 		}
@@ -249,7 +268,7 @@ func (a *App) placementState() string {
 			}
 		case "dp.noRegulations":
 			state = "unsure"
-		case "dp.prickmark", "dp.korsmark", "dp.avstand":
+		case "dp.prickmark", "dp.korsmark", "dp.avstand", "dp.neighborCollision", "dp.fireSeparation", "dp.nockhojd", "dp.totalhojd":
 		default:
 			continue
 		}
@@ -294,10 +313,14 @@ func (a *App) selectedResult() *rules.Result {
 // --- template data --------------------------------------------------------
 
 type regRow struct {
-	Code, Plain, Short, Text, Kind string
-	Ask                            string // pre-filled question for its "Ask AI" button
-	Count                          int    // identical regulations merged into this row
-	AtModel                        bool   // its area overlaps the placed model
+	ID, Code, Plain, Short, Text, Kind, Reason string
+	Ask                                        string // pre-filled prompt for its "More" button
+	Count                                      int    // identical regulations merged into this row
+	AtModel                                    bool   // its area overlaps the placed model
+}
+
+type quickSite struct {
+	ID, Title, Subtitle, Coords string
 }
 
 type regGroup struct {
@@ -351,7 +374,7 @@ func (a *App) regGroups(p *rules.Plan) []regGroup {
 			continue
 		}
 		index[key] = len(g.Rows)
-		g.Rows = append(g.Rows, regRow{Code: code, Plain: plain, Short: short, Text: r.Text, Kind: kind, Count: 1, AtModel: at, Ask: regAskPrompt(p.ID, code, r.Text, a.Lang)})
+		g.Rows = append(g.Rows, regRow{ID: r.ID, Code: code, Plain: plain, Short: short, Text: r.Text, Kind: kind, Reason: r.Reason, Count: 1, AtModel: at, Ask: regAskPrompt(p.ID, code, r.Text, a.Lang)})
 		if at {
 			g.AtModel++
 		}
@@ -377,29 +400,37 @@ func (a *App) regGroups(p *rules.Plan) []regGroup {
 }
 
 type panelData struct {
-	Tab       string
-	Index     *plans.Index
-	IdxErr    error
-	Pin       *Pin
-	Plans     []*rules.Plan
-	PlanIdx   int
-	Plan      *rules.Plan
-	RegGroups []regGroup
-	Placed    bool // a model is placed, so rows can be marked as touching it
-	ByDate    string
-	B         *ingest.Building
-	Place     *ingest.Placement
-	FootArea  float64
-	Inventory *modelInventory
-	Out       *rules.Output
-	Sections  []issueSection
-	FailCount int // rows (not results) that must be fixed
-	Busy      string
+	Tab        string
+	Index      *plans.Index
+	IdxErr     error
+	Pin        *Pin
+	Plans      []*rules.Plan
+	PlanIdx    int
+	Plan       *rules.Plan
+	QuickSites []quickSite
+	RegGroups  []regGroup
+	Placed     bool // a model is placed, so rows can be marked as touching it
+	ByDate     string
+	B          *ingest.Building
+	Place      *ingest.Placement
+	FootArea   float64
+	Inventory  *modelInventory
+	Out        *rules.Output
+	Sections   []issueSection
+	FailCount  int // rows (not results) that must be fixed
+	Busy       string
 }
 
 func (a *App) panelData() panelData {
 	d := panelData{Tab: a.Tab, Index: a.index, IdxErr: a.idxErr, Pin: a.Pin, Plans: a.Plans, PlanIdx: a.PlanIdx,
 		B: a.Building, Place: a.Placement, Out: a.Output}
+	if a.index != nil && a.index.Sample {
+		d.QuickSites = []quickSite{
+			{ID: "valhalla", Title: a.Lang.T("Valhallavägen Infill Block"), Subtitle: a.Lang.T("Östermalm · stepped 16 m / 8.5 m height limits & 3D neighbors"), Coords: "18.08188,59.34208,Valhallavägen 201, Östermalm"},
+			{ID: "hammarby", Title: a.Lang.T("Hammarby Sjöstad Waterfront"), Subtitle: a.Lang.T("Lugnets Allé · waterfront promenade & 26–49 m neighbors"), Coords: "18.10328,59.30162,Lugnets Allé, Hammarby Sjöstad"},
+			{ID: "ulvsunda", Title: a.Lang.T("Ulvsunda Garden Block"), Subtitle: a.Lang.T("Bromma · tight 6.5 m height limit & 4.5 m boundary setback"), Coords: "17.95812,59.33684,Lillsjöbacken, Ulvsunda"},
+		}
+	}
 	if p := a.plan(); p != nil {
 		d.Plan = p
 		d.RegGroups = a.regGroups(p)
@@ -457,6 +488,7 @@ func newTemplates(l i18n.Lang) *template.Template {
 		"isTrue": func(v any) bool { b, _ := v.(bool); return b },
 		"eq2":    func(a, b string) bool { return a == b },
 		"count":  func(m map[rules.Status]int, s string) int { return m[rules.Status(s)] },
+		"add":    func(a, b int) int { return a + b },
 		"md":     renderMarkdown,
 	}).ParseFS(tmplFS, "templates/*.tmpl"))
 }

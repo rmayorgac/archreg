@@ -59,9 +59,24 @@ type Model struct {
 	// "elevators", "bikeParking", "carParking", "chargingPoints".
 	Building Element `json:"building,omitempty"`
 
-	Rooms   []Element `json:"rooms,omitempty"`
-	Windows []Element `json:"windows,omitempty"`
-	Doors   []Element `json:"doors,omitempty"`
+	Rooms   []Element    `json:"rooms,omitempty"`
+	Windows []Element    `json:"windows,omitempty"`
+	Doors   []Element    `json:"doors,omitempty"`
+	// Elements holds placed 3D bounding volumes (SWEREF 99 TM XY footprint +
+	// Z range above ground) for roofs, walls, slabs and openings, enabling
+	// per-element 3D site conflict detection and highlighting.
+	Elements []ElementBox `json:"elements,omitempty"`
+}
+
+// ElementBox is one building element's placed 3D extent in SWEREF 99 TM
+// metres (XY) and metres above the building's ground level (Z).
+type ElementBox struct {
+	ID        string       `json:"id"`
+	Kind      string       `json:"kind"`
+	Name      string       `json:"name,omitempty"`
+	Footprint [][2]float64 `json:"footprint"`
+	MinZ      float64      `json:"minZ"`
+	MaxZ      float64      `json:"maxZ"`
 }
 
 // Element is a room, window or door. It is a free-form map so that rules can
@@ -71,15 +86,28 @@ type Element map[string]any
 
 // Plan is a detaljplan with its regulations, in SWEREF 99 TM.
 type Plan struct {
-	ID             string           `json:"id"`
-	Name           string           `json:"name,omitempty"`
-	Status         string           `json:"status,omitempty"`
-	LegallyBinding string           `json:"legallyBinding,omitempty"` // datumLagakraft, ISO date
-	URL            string           `json:"url,omitempty"`
-	PDFOnly        bool             `json:"pdfOnly,omitempty"` // scanned plan, cannot be checked
-	Boundary       *Geometry        `json:"boundary,omitempty"`
-	Regulations    []PlanRegulation `json:"regulations,omitempty"`
-	Property       *Property        `json:"property,omitempty"`
+	ID               string            `json:"id"`
+	Name             string            `json:"name,omitempty"`
+	Summary          string            `json:"summary,omitempty"`
+	Status           string            `json:"status,omitempty"`
+	LegallyBinding   string            `json:"legallyBinding,omitempty"` // datumLagakraft, ISO date
+	URL              string            `json:"url,omitempty"`
+	PDFOnly          bool              `json:"pdfOnly,omitempty"` // scanned plan, cannot be checked
+	Boundary         *Geometry         `json:"boundary,omitempty"`
+	Regulations      []PlanRegulation  `json:"regulations,omitempty"`
+	Property         *Property         `json:"property,omitempty"`
+	ContextBuildings []ContextBuilding `json:"contextBuildings,omitempty"`
+}
+
+// ContextBuilding is an existing 3D building on or immediately adjacent to the
+// site, used for 3D collision and fire-separation checks.
+type ContextBuilding struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	Role      string    `json:"role,omitempty"`
+	Height    float64   `json:"height"`
+	Preserved bool      `json:"preserved,omitempty"`
+	Geometry  *Geometry `json:"geometry"`
 }
 
 // Property (fastighet) the building stands on. Optional: without it, checks
@@ -103,6 +131,8 @@ type PlanRegulation struct {
 	Unit        string    `json:"unit,omitempty"`
 	CatalogRef  string    `json:"catalogRef,omitempty"`
 	UseForm     string    `json:"useForm,omitempty"` // användningsform
+	ZoneLabel   string    `json:"zoneLabel,omitempty"`
+	Reason      string    `json:"reason,omitempty"`
 	Geometry    *Geometry `json:"geometry,omitempty"`
 }
 
@@ -187,10 +217,18 @@ type Rule struct {
 	// Manual, when set, makes the rule always ask for human judgement with
 	// this text (for requirements that can't be measured from a model).
 	Manual   string `json:"manual,omitempty"`
-	Text     string `json:"text,omitempty"` // regulation text, quoted
-	Source   Source `json:"source"`
-	Verified bool   `json:"verified"`
-	Notes    string `json:"notes,omitempty"`
+	Text     string        `json:"text,omitempty"` // regulation text, quoted
+	Source   Source        `json:"source"`
+	Verified bool          `json:"verified"`
+	Notes    string        `json:"notes,omitempty"`
+	Guidance *RuleGuidance `json:"guidance,omitempty"`
+}
+
+// RuleGuidance holds human-verified, plain-language architectural explanation
+// and fix strategies for a rule, shown when the user clicks "More".
+type RuleGuidance struct {
+	Why      string   `json:"why,omitempty"`
+	HowToFix []string `json:"howToFix,omitempty"`
 }
 
 // Condition compares a property of an element with a value.
@@ -209,8 +247,9 @@ func (c Condition) number() (float64, bool) { return toFloat(c.Value) }
 
 // RuleText holds a rule's translatable texts.
 type RuleText struct {
-	Title    string `json:"title,omitempty"`
-	Short    string `json:"short,omitempty"`
-	Manual   string `json:"manual,omitempty"`
-	FailHint string `json:"failHint,omitempty"`
+	Title    string        `json:"title,omitempty"`
+	Short    string        `json:"short,omitempty"`
+	Manual   string        `json:"manual,omitempty"`
+	FailHint string        `json:"failHint,omitempty"`
+	Guidance *RuleGuidance `json:"guidance,omitempty"`
 }

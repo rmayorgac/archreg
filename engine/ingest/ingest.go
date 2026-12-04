@@ -102,10 +102,21 @@ type Building struct {
 	Rooms           []rules.Element `json:"rooms"`
 	Windows         []rules.Element `json:"windows"`
 	Doors           []rules.Element `json:"doors"`
+	ElementBoxes    []ElementBox    `json:"elementBoxes,omitempty"`
 	Georef          *Georef         `json:"georef,omitempty"`
 	Warnings        []string        `json:"warnings,omitempty"`
 	Layers          []string        `json:"layers,omitempty"` // 3dm layer names
 	Center          geo.Pt          `json:"center"`           // footprint centroid (local), placement pivot
+}
+
+// ElementBox is one building element's local 3D extent (metres, Z above ground).
+type ElementBox struct {
+	ID        string   `json:"id"`
+	Kind      string   `json:"kind"`
+	Name      string   `json:"name,omitempty"`
+	Footprint []geo.Pt `json:"footprint"`
+	MinZ      float64  `json:"minZ"`
+	MaxZ      float64  `json:"maxZ"`
 }
 
 // Georef places the local model in SWEREF 99 TM directly.
@@ -282,6 +293,28 @@ func Build(raw Raw, positions []float32, layerKinds map[string]string) (*Buildin
 	}
 
 	for _, e := range els {
+		switch e.raw.Kind {
+		case "roof", "wall", "slab", "window", "door":
+			if !e.empty() {
+				fp := geo.ConvexHull(e.xy())
+				if len(fp) < 3 {
+					fp = []geo.Pt{
+						{e.min[0], e.min[1]},
+						{e.max[0], e.min[1]},
+						{e.max[0], e.max[1]},
+						{e.min[0], e.max[1]},
+					}
+				}
+				b.ElementBoxes = append(b.ElementBoxes, ElementBox{
+					ID:        e.raw.ID,
+					Kind:      e.raw.Kind,
+					Name:      firstNonEmpty(e.raw.LongName, e.raw.Name, e.raw.ID),
+					Footprint: fp,
+					MinZ:      round(e.min[2]-ground, 2),
+					MaxZ:      round(e.max[2]-ground, 2),
+				})
+			}
+		}
 		switch e.raw.Kind {
 		case "space":
 			b.Rooms = append(b.Rooms, room(e, raw.UnitScale))

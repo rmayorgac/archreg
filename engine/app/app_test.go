@@ -71,7 +71,7 @@ func TestFlow(t *testing.T) {
 	v = a.Action("tab", "results", "")
 	for _, want := range []string{"<strong>7</strong><span>Needs revision</span>", "Must fix", "Escape window <span class=\"muted\">×3</span>",
 		"1.1 m · needs ≥ 1.5 m", "Entrance door width", "Room height <span class=\"muted\">×3</span>",
-		"Child safety, low windows", "Safety glass, low windows", "Ask AI", "Check by hand", "Passed"} {
+		"Child safety, low windows", "Safety glass, low windows", ">More<", "Check by hand", "Passed"} {
 		if !strings.Contains(v.Panel, want) {
 			t.Errorf("issues panel lacks %q", want)
 		}
@@ -196,7 +196,7 @@ func TestUploadBeforeChoosingSite(t *testing.T) {
 	}
 	v = a.DropPin(18.0941, 59.3460)
 	plan := a.plan()
-	if v.Tab != "model" || v.Map.Place == nil || len(v.Map.FlyTo) != 3 ||
+	if v.Tab != "model" || v.Map.Place == nil || !v.Map.SiteSelected || len(v.Map.FlyTo) != 0 ||
 		v.Map.PlacementStatus == nil || v.Map.PlacementStatus.State != "unsure" || plan == nil || !plan.PDFOnly {
 		t.Fatalf("PDF-only site should stay on Model with inconclusive placement: %v", v.Map.PlacementStatus)
 	}
@@ -243,7 +243,7 @@ func TestSwedish(t *testing.T) {
 	a.LoadModel(rj, pos)
 
 	v := a.Action("tab", "results", "")
-	for _, want := range []string{"<strong>7</strong><span>Behöver åtgärdas</span>", "Måste åtgärdas", "Utrymningsfönster", "krav ≥ 1,5 m", "Vändzon i badrum", "Rumshöjd", "Kontrollera för hand", "Godkänt", "BFS 2024:12", "Fråga AI"} {
+	for _, want := range []string{"<strong>7</strong><span>Behöver åtgärdas</span>", "Måste åtgärdas", "Utrymningsfönster", "krav ≥ 1,5 m", "Vändzon i badrum", "Rumshöjd", "Kontrollera för hand", "Godkänt", "BFS 2024:12", ">Mer<"} {
 		if !strings.Contains(v.Panel, want) {
 			t.Errorf("issues lack %q", want)
 		}
@@ -434,4 +434,56 @@ func selectCheck(t *testing.T, a *App, id string) *View {
 	}
 	t.Fatalf("check %s not found", id)
 	return nil
+}
+
+func TestTabScopedHighlightsAndCuratedGuide(t *testing.T) {
+	a := newTestApp(t)
+	a.Init()
+	a.DropPin(18.0818, 59.3420)
+	raw, pos := ingest.Sample()
+	rj, _ := json.Marshal(raw)
+	a.LoadModel(rj, pos)
+
+	// Selecting an issue on Regulation checks highlights its 3D elements.
+	v := selectCheck(t, a, "bfs2024-7.escapeWindow")
+	if v.Model == nil || len(v.Model.Highlight) != 3 {
+		t.Fatalf("expected 3 highlighted escape windows on results tab, got %+v", v.Model)
+	}
+	// Switching back to Model or Site clears highlights so the original solid render shows.
+	v = a.Action("tab", "model", "")
+	if v.Model == nil || len(v.Model.Highlight) != 0 {
+		t.Fatalf("expected highlights cleared on model tab, got %+v", v.Model)
+	}
+	v = a.Action("tab", "site", "")
+	if v.Model == nil || len(v.Model.Highlight) != 0 {
+		t.Fatalf("expected highlights cleared on site tab, got %+v", v.Model)
+	}
+	// Returning to Regulation checks restores the active check highlight cleanly.
+	v = a.Action("tab", "results", "")
+	if v.Model == nil || len(v.Model.Highlight) != 3 {
+		t.Fatalf("expected highlights restored on results tab, got %+v", v.Model)
+	}
+
+	// Curated "More" guidance produces an instant verified response with follow-ups.
+	prep := a.PrepareAsk(`Why does "Escape window" (W13, W23, W33 (bfs2024-7.escapeWindow)) fail and how can I fix it?`)
+	if !prep.Fallback || !strings.Contains(prep.View.Chat, "guide-source") || !strings.Contains(prep.View.Chat, "followup-chip") {
+		t.Fatalf("expected curated verified guide response, got fallback=%v chat=%s", prep.Fallback, prep.View.Chat)
+	}
+
+	// Grounded AI context includes verbatim lawText and Pass checks.
+	a.mu.Lock()
+	ctx := a.buildAIContext()
+	a.mu.Unlock()
+	hasPass, hasLawText := false, false
+	for _, is := range ctx.Results.Issues {
+		if is.Status == "pass" {
+			hasPass = true
+		}
+		if is.LawText != "" {
+			hasLawText = true
+		}
+	}
+	if !hasPass || !hasLawText {
+		t.Fatalf("expected AI context to include passed checks (%v) and verbatim lawText (%v)", hasPass, hasLawText)
+	}
 }

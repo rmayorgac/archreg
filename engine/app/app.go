@@ -27,11 +27,15 @@ type Pin struct {
 	Address  string
 }
 
-// ChatMsg is one line in the chat log.
+// ChatMsg is one line in the Regulation Guide log.
 type ChatMsg struct {
-	From string // "user" or "app"
-	Text string
-	AI   bool
+	From      string   // "user" or "app"
+	Text      string
+	AI        bool
+	Verified  bool     // deterministic pre-verified guidance (zero hallucination)
+	Source    string   // official source title & section
+	SourceURL string   // clickable official regulation URL
+	FollowUps []string // suggested contextual follow-up questions
 }
 
 // App holds all state.
@@ -150,16 +154,21 @@ func (a *App) Init() *View {
 }
 
 // DropPin selects a site where the user clicked the map.
-func (a *App) DropPin(lon, lat float64) *View { return a.dropPin(lon, lat, "") }
+func (a *App) DropPin(lon, lat float64) *View {
+	return a.dropPin(lon, lat, "", 0, a.beginSiteRequest())
+}
 
-// dropPin selects a site; an empty address is looked up.
-func (a *App) dropPin(lon, lat float64, addr string) *View {
-	e, n := geo.ToSweref(lon, lat)
+func (a *App) beginSiteRequest() uint64 {
 	a.mu.Lock()
+	defer a.mu.Unlock()
 	a.siteRequest++
-	request := a.siteRequest
-	a.mu.Unlock()
+	return a.siteRequest
+}
 
+// dropPin selects a site. An empty address is looked up, and a positive zoom
+// is the suggested map zoom for a search result.
+func (a *App) dropPin(lon, lat float64, addr string, zoom float64, request uint64) *View {
+	e, n := geo.ToSweref(lon, lat)
 	ps, err := a.store.At(e, n)
 	if addr == "" {
 		addr = reverseGeocodeFn(lon, lat)
@@ -191,15 +200,17 @@ func (a *App) dropPin(lon, lat float64, addr string) *View {
 		switch {
 		case a.Placement == nil:
 			a.Placement = &ingest.Placement{E: e, N: n}
-			if a.Tab == "model" {
-				a.flyTo = []float64{lon, lat, 18}
-			}
 		case math.Hypot(a.Placement.E-e, a.Placement.N-n) > newSiteDistance:
 			a.Placement = &ingest.Placement{E: e, N: n, RotationDeg: a.Placement.RotationDeg}
 		}
 	}
 	a.recheck()
-	return a.view()
+	v := a.view()
+	v.Map.SiteSelected = true
+	if zoom > 0 {
+		v.Map.FlyTo = []float64{lon, lat, zoom}
+	}
+	return v
 }
 
 // Viewport loads plan outlines in view (only when zoomed in, or from zoom 10 in sample mode).
@@ -283,7 +294,7 @@ func (a *App) loadModel(rawJSON []byte, positions []float32, saved *RevisionStat
 	}
 	a.newMesh, a.fitModel = true, true
 	a.Tab = "model"
-	if saved != nil {
+	if saved != nil && a.Pin != nil {
 		a.Tab = "results"
 	}
 	a.lastError = ""
@@ -364,6 +375,20 @@ func (a *App) plan() *rules.Plan {
 func (a *App) Action(name, value, id string) *View {
 	if name == "ask" {
 		return a.Ask(value)
+	}
+	if name == "quick-site" {
+		parts := strings.SplitN(value, ",", 3)
+		if len(parts) >= 2 {
+			lon, err1 := strconv.ParseFloat(strings.TrimSpace(parts[0]), 64)
+			lat, err2 := strconv.ParseFloat(strings.TrimSpace(parts[1]), 64)
+			if err1 == nil && err2 == nil {
+				label := ""
+				if len(parts) == 3 {
+					label = strings.TrimSpace(parts[2])
+				}
+				return a.GoTo(lon, lat, 17.5, label)
+			}
+		}
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -454,7 +479,18 @@ func (a *App) Action(name, value, id string) *View {
 				if a.Output != nil && i >= 0 && i < len(a.Output.Results) {
 					r := a.Output.Results[i]
 					if r.Group == rules.GroupPlan {
-						a.focus = "map"
+						has3DElem := false
+						for _, el := range r.Elements {
+							if el != "" && el != "footprint" && el != "building" {
+								has3DElem = true
+								break
+							}
+						}
+						if has3DElem || r.RuleID == "dp.neighborCollision" || r.RuleID == "dp.fireSeparation" || r.RuleID == "dp.nockhojd" || r.RuleID == "dp.totalhojd" {
+							a.focus = "map3d"
+						} else {
+							a.focus = "map"
+						}
 					} else if len(r.Elements) > 0 && r.Elements[0] != "building" {
 						a.focus = "3d"
 					}
